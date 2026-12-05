@@ -1,0 +1,215 @@
+import { useEffect, useLayoutEffect, useRef } from 'react';
+import { Channel } from '@tauri-apps/api/core';
+import { readText, writeText } from '@tauri-apps/plugin-clipboard-manager';
+import { FitAddon } from '@xterm/addon-fit';
+import { Terminal as Xterm } from '@xterm/xterm';
+import '@xterm/xterm/css/xterm.css';
+
+export type MultilineKey = 'native' | 'shift' | 'option';
+
+interface TerminalProps {
+  connect(rows: number, cols: number, onData: Channel<ArrayBuffer>): Promise<void>;
+  write(data: string): Promise<void>;
+  resize(rows: number, cols: number): Promise<void>;
+  onError?(error: string): void;
+  visible: boolean;
+  focusRequest?: number;
+  optionIsMeta?: boolean;
+  multilineKey?: MultilineKey;
+}
+
+const isMac = /Mac/.test(navigator.platform);
+const theme = {
+  background: '#141619',
+  foreground: '#dbdee3',
+  cursor: '#d2d7de',
+  cursorAccent: '#141619',
+  selectionBackground: '#364453',
+  black: '#17191c',
+  red: '#df7a7d',
+  green: '#8ab887',
+  yellow: '#c9aa70',
+  blue: '#84a8d4',
+  magenta: '#ae92c4',
+  cyan: '#87b8be',
+  white: '#c8cdd5',
+  brightBlack: '#767e88',
+  brightRed: '#f39698',
+  brightGreen: '#a1caa0',
+  brightYellow: '#e1c08a',
+  brightBlue: '#a0bce0',
+  brightMagenta: '#c5add7',
+  brightCyan: '#a0ccd0',
+  brightWhite: '#f0f2f4',
+};
+
+export function Terminal(props: TerminalProps) {
+  const host = useRef<HTMLDivElement>(null);
+  const terminal = useRef<Xterm | null>(null);
+  const lastFocus = useRef<number | undefined>(undefined);
+  const current = useRef(props);
+
+  useLayoutEffect(() => {
+    current.current = props;
+    if (terminal.current) {
+      terminal.current.options.macOptionIsMeta = props.optionIsMeta ?? false;
+    }
+  });
+
+  useEffect(() => {
+    const element = host.current;
+    if (!element) return;
+
+    const xterm = new Xterm({
+      allowTransparency: false,
+      cursorBlink: false,
+      cursorStyle: 'block',
+      fontFamily: 'SFMono-Regular, Menlo, Consolas, monospace',
+      fontSize: 12,
+      lineHeight: 1.22,
+      macOptionIsMeta: current.current.optionIsMeta ?? false,
+      scrollback: 6000,
+      theme,
+    });
+    const fit = new FitAddon();
+    xterm.loadAddon(fit);
+    xterm.open(element);
+    terminal.current = xterm;
+
+    let disposed = false;
+    let connected = false;
+    let frame = 0;
+    let lastRows = 0;
+    let lastCols = 0;
+    let writes = Promise.resolve();
+    let resizes = Promise.resolve();
+    let pasteData: string | undefined;
+
+    const report = (error: unknown) => {
+      if (!disposed) current.current.onError?.(
+        error instanceof Error ? error.message : String(error),
+      );
+    };
+
+    const fitVisible = () => {
+      if (!current.current.visible || !element.clientWidth || !element.clientHeight) return;
+      fit.fit();
+      const { rows, cols } = xterm;
+      if (connected && (rows !== lastRows || cols !== lastCols)) {
+        lastRows = rows;
+        lastCols = cols;
+        resizes = resizes.then(() => {
+          if (!disposed) return current.current.resize(rows, cols);
+        }).catch(report);
+      }
+    };
+
+    const queueFit = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(fitVisible);
+    };
+
+    const observer = new ResizeObserver(queueFit);
+    observer.observe(element);
+    fitVisible();
+    lastRows = xterm.rows;
+    lastCols = xterm.cols;
+
+    const channel = new Channel<ArrayBuffer>((bytes) => {
+      if (!disposed) xterm.write(new Uint8Array(bytes));
+    });
+    const started = Promise.resolve().then(async () => {
+      if (disposed) return;
+      await current.current.connect(lastRows, lastCols, channel);
+      if (!disposed) {
+        connected = true;
+        queueFit();
+      }
+    });
+    void started.catch((error: unknown) => {
+      if (!disposed) xterm.options.disableStdin = true;
+      report(error);
+    });
+
+    const write = (data: string | (() => Promise<string>)) => {
+      writes = writes.then(async () => {
+        await started.catch(() => undefined);
+        if (disposed || !connected) return;
+        const input = typeof data === 'string' ? data : await data();
+        if (!disposed && input) await current.current.write(input);
+      }).catch(report);
+    };
+
+    xterm.onData((input) => {
+      if (pasteData === undefined) write(input);
+      else pasteData += input;
+    });
+    xterm.attachCustomKeyEventHandler((event) => {
+      if (event.type !== 'keydown' || event.isComposing) return true;
+      const key = event.key.toLowerCase();
+      const clipboard = isMac
+        ? event.metaKey && !event.ctrlKey && !event.altKey
+        : event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey;
+
+      if (clipboard && key === 'c' && xterm.hasSelection()) {
+        event.preventDefault();
+        void writeText(xterm.getSelection()).catch(report);
+        return false;
+      }
+      if (clipboard && key === 'v') {
+        event.preventDefault();
+        write(async () => {
+          const text = await readText();
+          if (disposed || !text) return '';
+          // Reserve this position in the input stream before reading the clipboard.
+          pasteData = '';
+          try {
+            xterm.paste(text);
+            return pasteData;
+          } finally {
+            pasteData = undefined;
+          }
+        });
+        return false;
+      }
+
+      const multiline = current.current.multilineKey;
+      if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey && (
+        (multiline === 'shift' && event.shiftKey && !event.altKey) ||
+        (multiline === 'option' && event.altKey && !event.shiftKey)
+      )) {
+        event.preventDefault();
+        // Codex's default editor.insert_newline includes Ctrl+J.
+        write('\n');
+        return false;
+      }
+
+      return true;
+    });
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      terminal.current = null;
+      xterm.dispose();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (props.visible && props.focusRequest !== undefined && props.focusRequest !== lastFocus.current) {
+      lastFocus.current = props.focusRequest;
+      terminal.current?.focus();
+    }
+  }, [props.focusRequest, props.visible]);
+
+  return (
+    <div
+      aria-label="Terminal"
+      className="terminal-host"
+      hidden={!props.visible}
+      ref={host}
+      style={{ width: '100%', height: '100%', overflow: 'hidden' }}
+    />
+  );
+}

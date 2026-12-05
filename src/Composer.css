@@ -1,0 +1,51 @@
+.terminal-composer {
+  flex: 0 0 auto;
+  display: grid;
+  gap: 6px;
+  padding: 7px 9px;
+  border-top: 1px solid #313338;
+  background: #1a1b1e;
+}
+
+.terminal-composer-target {
+  display: grid;
+  gap: 6px;
+  color: #a8aab1;
+  font-size: 11px;
+}
+
+.terminal-composer textarea {
+  box-sizing: border-box;
+  width: 100%;
+  resize: vertical;
+  min-height: 40px;
+  max-height: 160px;
+  padding: 6px 8px;
+  border: 1px solid #383a40;
+  border-radius: 3px;
+  background: #111215;
+  color: #e5e5e8;
+  font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.terminal-composer textarea:focus-visible {
+  outline: 1px solid #6887ae;
+  outline-offset: -1px;
+}
+
+.terminal-composer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.terminal-composer-actions span {
+  margin-inline-end: auto;
+  color: #a8aab1;
+}
+
+.terminal-composer-actions .terminal-composer-error {
+  color: #e99494;
+}
