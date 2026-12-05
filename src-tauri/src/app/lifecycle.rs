@@ -20,7 +20,7 @@ pub(super) fn application_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry
     let menu = Menu::default(app)?;
     #[cfg(target_os = "macos")]
     {
-        use tauri::menu::{MenuItem, SubmenuBuilder};
+        use tauri::menu::{MenuItem, SubmenuBuilder, WINDOW_SUBMENU_ID};
 
         let quit = MenuItem::with_id(
             app,
@@ -43,33 +43,71 @@ pub(super) fn application_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry
             menu.remove(default_application)?;
         }
         menu.insert(&application, 0)?;
+
+        // Leave Command-W to the workspace, which knows which terminal is selected.
+        menu.remove_at(1)?;
+        let close_window = MenuItem::with_id(
+            app,
+            "close-comarchy-window",
+            "Close Window",
+            true,
+            Some("CmdOrCtrl+Shift+W"),
+        )?;
+        let file = SubmenuBuilder::new(app, "File")
+            .item(&close_window)
+            .build()?;
+        menu.insert(&file, 1)?;
+        if let Some(window) = menu
+            .get(WINDOW_SUBMENU_ID)
+            .and_then(|item| item.as_submenu().cloned())
+        {
+            if let Some(close) = window.items()?.last() {
+                window.remove(close)?;
+            }
+        }
     }
     Ok(menu)
 }
 
-fn has_running_terminals(running: &Running) -> bool {
-    !running.sessions.lock().unwrap().is_empty()
+fn has_active_prompt(running: &Running) -> bool {
+    running
+        .sessions
+        .lock()
+        .unwrap()
+        .values()
+        .any(|session| !session.closing && session.state.status.has_active_prompt())
 }
 
 pub(super) fn request_quit(app: &AppHandle) {
+    request_exit(app, "Quit Comarchy", "Quit");
+}
+
+pub(super) fn close_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.close();
+    }
+}
+
+fn request_exit(app: &AppHandle, title: &'static str, action: &'static str) {
     let running = app.state::<Running>();
-    if !has_running_terminals(&running) {
-        running.quit.store(true, Ordering::Release);
-        app.exit(0);
+    if running.quit.load(Ordering::Acquire) || running.confirming_quit.swap(true, Ordering::AcqRel)
+    {
         return;
     }
-    if running.confirming_quit.swap(true, Ordering::AcqRel) {
+    if !has_active_prompt(&running) {
+        running.quit.store(true, Ordering::Release);
+        app.exit(0);
         return;
     }
     show_main(app);
     let app = app.clone();
     let mut confirmation = app
         .dialog()
-        .message("Quit Comarchy and stop the running terminals?")
-        .title("Quit Comarchy")
+        .message("A Codex prompt is still active. Closing will stop it.")
+        .title(title)
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom(
-            "Quit".into(),
+            action.into(),
             "Cancel".into(),
         ));
     if let Some(window) = app.get_webview_window("main") {
@@ -77,10 +115,11 @@ pub(super) fn request_quit(app: &AppHandle) {
     }
     confirmation.show(move |quit| {
         let running = app.state::<Running>();
-        running.confirming_quit.store(false, Ordering::Release);
         if quit {
             running.quit.store(true, Ordering::Release);
             app.exit(0);
+        } else {
+            running.confirming_quit.store(false, Ordering::Release);
         }
     });
 }
@@ -111,7 +150,7 @@ pub(super) fn on_window_event(window: &Window, event: &WindowEvent) {
     if let WindowEvent::CloseRequested { api, .. } = event {
         if !window.state::<Running>().quit.load(Ordering::Acquire) {
             api.prevent_close();
-            let _ = window.hide();
+            request_exit(window.app_handle(), "Close Window", "Close Window");
         }
     }
 }
@@ -122,7 +161,7 @@ pub(super) fn on_run_event(app: &AppHandle, event: RunEvent) {
         RunEvent::Reopen { .. } => show_main(app),
         RunEvent::ExitRequested { api, .. } => {
             let running = app.state::<Running>();
-            if !running.quit.load(Ordering::Acquire) && has_running_terminals(&running) {
+            if !running.quit.load(Ordering::Acquire) && has_active_prompt(&running) {
                 api.prevent_exit();
                 request_quit(app);
             }

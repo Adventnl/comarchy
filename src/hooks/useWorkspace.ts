@@ -8,6 +8,8 @@ import { blankSettings } from '../shared/utils/workspace';
 import { fileName } from '../shared/utils/files';
 import type { Config, LaunchMode, LaunchRequest, LiveState, Repository, Session, Workspace, Worktree } from '../shared/types/workspace';
 
+const isMac = /Mac/.test(navigator.platform);
+
 type Overlay =
   | { type: 'workspace' | 'settings' }
   | { type: 'repo' | 'history' | 'worktree' | 'new'; repoId: string; cwd?: string }
@@ -257,21 +259,26 @@ export function useWorkspace() {
     return grouped.flat();
   }
 
-  async function closeSession(session: Session) {
+  async function closeSession(session: Session, nextTerminal?: string) {
     if (starting.current.has(session.id)) {
       setError('Wait for the terminal to finish opening.');
       return;
     }
     starting.current.add(session.id);
     try {
-      if (launches[session.id] && states[session.id]?.running !== false
-        && !await desktopConnector.confirm('Close this terminal and stop its process?', { title: session.name, kind: 'warning', okLabel: 'Close session', cancelLabel: 'Cancel' })) return;
-      await terminalConnector.stop(session.id);
+      if (!await terminalConnector.stop(session.id, true)) {
+        const confirmed = await desktopConnector.confirm('Close this terminal and stop the active Codex prompt?', {
+          title: session.name, kind: 'warning', okLabel: 'Close session', cancelLabel: 'Cancel',
+        });
+        if (!confirmed) return;
+        await terminalConnector.stop(session.id);
+      }
       await update((previous) => ({ ...previous, sessions: previous.sessions.filter((item) => item.id !== session.id) }));
       setLaunches((previous) => { const next = { ...previous }; delete next[session.id]; return next; });
       setStates((previous) => { const next = { ...previous }; delete next[session.id]; return next; });
       if (maximized === session.id) setMaximized(null);
       if (composing === session.id) setComposing(null);
+      if (nextTerminal) focusTerminal(nextTerminal);
     } catch (reason) { setError(String(reason)); }
     finally { starting.current.delete(session.id); }
   }
@@ -344,12 +351,25 @@ export function useWorkspace() {
 
   useEffect(() => {
     function shortcuts(event: KeyboardEvent) {
-      if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !event.isComposing
-        && event.key.toLowerCase() === 't' && selected && selectedRepo && !overlay) {
+      const primary = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+      const key = event.key.toLowerCase();
+      if (primary && !event.altKey && !event.shiftKey && !event.isComposing && key === 't') {
         event.preventDefault();
         event.stopPropagation();
-        if (!event.repeat && !starting.current.has(selected.id)) {
+        if (!event.repeat && selected && selectedRepo && !overlay && !starting.current.has(selected.id)) {
           void addSession(selectedRepo, selectedRepo.name + ' shell', selected.cwd, 'shell', null, false, selected.id);
+        }
+        return;
+      }
+      if (isMac && primary && !event.altKey && !event.shiftKey && !event.isComposing && key === 'w') {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat) return;
+        if (selected && visible.length > 1 && !overlay) {
+          const index = visible.indexOf(selected);
+          void closeSession(selected, (visible[index + 1] ?? visible[index - 1])?.id);
+        } else {
+          void desktopConnector.closeWindow().catch((reason) => setError(String(reason)));
         }
         return;
       }

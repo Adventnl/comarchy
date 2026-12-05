@@ -19,6 +19,8 @@ pub(crate) fn run() -> tauri::Result<()> {
         .on_menu_event(|app, event| {
             if event.id() == "quit-comarchy" {
                 request_quit(app);
+            } else if event.id() == "close-comarchy-window" {
+                lifecycle::close_window(app);
             }
         })
         .plugin(tauri_plugin_dialog::init())

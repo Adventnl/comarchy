@@ -2,8 +2,8 @@ import { Channel, invoke } from '@tauri-apps/api/core';
 import type { LaunchMode } from '../shared/types/workspace';
 
 export const terminalConnector = {
-  stop: (id: string) =>
-    invoke<void>('stop_terminal', { id }),
+  stop: (id: string, protectPrompt = false) =>
+    invoke<boolean>('stop_terminal', { id, protectPrompt }),
   start: (id: string, token: string, mode: LaunchMode, threadId: string | null, fork: boolean, rows: number, cols: number, receive: (data: ArrayBuffer) => void) =>
     invoke<void>('start_terminal', { id, token, mode, threadId, fork, rows, cols, onData: new Channel<ArrayBuffer>(receive) }),
   write: (token: string, data: string) =>

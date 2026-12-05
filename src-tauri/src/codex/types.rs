@@ -18,6 +18,19 @@ pub enum Status {
     Disconnected,
 }
 
+impl Status {
+    pub fn has_active_prompt(self) -> bool {
+        #[cfg(unix)]
+        {
+            matches!(self, Self::Working | Self::NeedsApproval | Self::NeedsInput)
+        }
+        #[cfg(not(unix))]
+        {
+            false
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LiveState {

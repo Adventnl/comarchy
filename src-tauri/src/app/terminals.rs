@@ -22,28 +22,34 @@ pub(super) async fn resize_terminal(
 }
 
 #[tauri::command]
-pub(super) async fn stop_terminal(app: AppHandle, id: String) -> Result<(), String> {
+pub(super) async fn stop_terminal(
+    app: AppHandle,
+    id: String,
+    protect_prompt: bool,
+) -> Result<bool, String> {
     background(move || {
         let running = app.state::<Running>();
         let _operation = running.operations.lock().unwrap();
-        let token = running
-            .sessions
-            .lock()
-            .unwrap()
-            .get_mut(&id)
-            .map(|session| {
-                session.closing = true;
-                session.token.clone()
-            });
+        let token = {
+            let mut sessions = running.sessions.lock().unwrap();
+            let Some(session) = sessions.get_mut(&id) else {
+                return Ok(true);
+            };
+            if protect_prompt && session.state.status.has_active_prompt() {
+                return Ok(false);
+            }
+            session.closing = true;
+            session.token.clone()
+        };
         app.state::<CodexManager>().close(&id);
-        let result = token.map_or(Ok(()), |token| app.state::<PtyManager>().stop(&token));
+        let result = app.state::<PtyManager>().stop(&token);
         let mut sessions = running.sessions.lock().unwrap();
         if result.is_ok() {
             sessions.remove(&id);
         } else if let Some(session) = sessions.get_mut(&id) {
             session.closing = false;
         }
-        result
+        result.map(|()| true)
     })
     .await
 }
