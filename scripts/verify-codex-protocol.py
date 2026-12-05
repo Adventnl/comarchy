@@ -149,13 +149,16 @@ remote_plugin = false
 
 
 class Terminal:
-    def __init__(self, cwd, env, endpoint, upstream, operation=()):
+    def __init__(self, cwd, env, endpoint, upstream, operation=(), launch_args=(), remote=True):
         self.cwd, self.env, self.endpoint, self.upstream = cwd, env, endpoint, upstream
         self.operation = operation
+        self.launch_args = launch_args
+        self.remote = remote
         self.requests = {}
         self.events = []
         self.output = bytearray()
         self.thread = None
+        self.settings = None
 
     async def relay(self, tui):
         async with unix_connect(str(self.upstream), proxy=None) as server:
@@ -175,6 +178,7 @@ class Terminal:
                         thread = message.get("result", {}).get("thread")
                         if thread and not thread.get("ephemeral"):
                             self.thread = thread
+                            self.settings = message["result"]
                     self.events.append(("received", message))
                     await tui.send(frame)
 
@@ -185,13 +189,15 @@ class Terminal:
             await asyncio.gather(*tasks, return_exceptions=True)
 
     async def __aenter__(self):
-        self.listener = await unix_serve(self.relay, path=str(self.endpoint))
+        if self.remote:
+            self.listener = await unix_serve(self.relay, path=str(self.endpoint))
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             os.chdir(self.cwd)
             fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
-            os.execvpe("codex", ["codex", *self.operation, "--remote",
-                                 f"unix://{self.endpoint}", "-C", str(self.cwd)], self.env)
+            route = ("--remote", f"unix://{self.endpoint}") if self.remote else ("--no-daemon",)
+            os.execvpe("codex", ["codex", *self.operation, *route, "-C", str(self.cwd),
+                                 *self.launch_args], self.env)
         self.loop = asyncio.get_running_loop()
         self.loop.add_reader(self.fd, self.read)
         return self
@@ -202,8 +208,9 @@ class Terminal:
         with contextlib.suppress(ProcessLookupError):
             os.kill(self.pid, signal.SIGTERM)
         await asyncio.to_thread(os.waitpid, self.pid, 0)
-        self.listener.close()
-        await self.listener.wait_closed()
+        if self.remote:
+            self.listener.close()
+            await self.listener.wait_closed()
 
     def read(self):
         try:
@@ -246,13 +253,15 @@ async def app_server(path, env):
             await process.wait()
 
 
-async def rpc(ws, method, params):
+async def rpc(ws, method, params, *, allow_error=False):
     token = str(uuid.uuid4())
     await ws.send(json.dumps({"method": method, "id": token, "params": params}))
     async with asyncio.timeout(15):
         while True:
             reply = json.loads(await ws.recv())
             if reply.get("id") == token and "method" not in reply:
+                if allow_error and "error" in reply:
+                    return None
                 check("result" in reply, f"{method}: {reply.get('error')}")
                 return reply["result"]
 
@@ -260,10 +269,46 @@ async def rpc(ws, method, params):
 async def run(base, port):
     socket = base / "server"
     a, b = (base / label for label in ("a", "b"))
-    for cwd in (a, b):
+    untrusted = base / 'new "checkout".test'
+    for cwd in (a, b, untrusted):
         cwd.mkdir()
         subprocess.run(["git", "init", "--quiet", str(cwd)], check=True)
     env = configure(base, port, (a, b))
+
+    launch_args = (
+        "--sandbox", "danger-full-access", "--ask-for-approval", "never",
+        "--config", f'projects.{json.dumps(str(untrusted))}.trust_level="trusted"',
+    )
+    async with app_server(socket, env):
+        async with unix_connect(str(socket), proxy=None) as config:
+            await rpc(config, "initialize", {
+                "clientInfo": {"name": "comarchy-probe", "version": "1"},
+                "capabilities": {"experimentalApi": True},
+            })
+            await config.send('{"method":"initialized"}')
+            before = await rpc(config, "config/read", {"cwd": str(untrusted)})
+            check(str(untrusted) not in before["config"]["projects"], "Checkout was already trusted")
+            await rpc(config, "config/batchWrite", {
+                "edits": [{
+                    "keyPath": f"projects.{json.dumps(str(untrusted))}.trust_level",
+                    "value": "trusted", "mergeStrategy": "replace",
+                }],
+                "reloadUserConfig": True,
+            })
+        async with Terminal(untrusted, env, base / "empty.sock", socket, launch_args=launch_args) as empty:
+            empty_id = await empty.ready()
+            check(empty.settings["approvalPolicy"] == "never", "TUI did not start with approvals disabled")
+            check(empty.settings["sandbox"]["type"] == "dangerFullAccess", "TUI did not start with full access")
+            check(not pathlib.Path(empty.thread["path"]).is_file(),
+                  "An empty TUI unexpectedly wrote a saved rollout")
+
+    async with Terminal(untrusted, env, None, None, launch_args=launch_args, remote=False) as standalone:
+        await wait_for(lambda: b"Ask Codex" in standalone.output, "Standalone Codex did not open")
+        os.write(standalone.fd, b"Standalone fixture check")
+        await asyncio.sleep(0.5)
+        os.write(standalone.fd, b"\r")
+        await wait_for(lambda: b"LOCAL_FIXTURE_REPLY_1" in standalone.output,
+                       "Standalone Codex did not use the saved folder trust")
 
     async with (
         app_server(socket, env),
@@ -278,6 +323,8 @@ async def run(base, port):
             "capabilities": {"experimentalApi": True},
         })
         await observer.send('{"method":"initialized"}')
+        check(await rpc(observer, "thread/read", {"threadId": empty_id}, allow_error=True) is None,
+              "An unused conversation was readable after App Server restart")
         start = await rpc(observer, "turn/start", {
             "threadId": a_id, "input": [{"type": "text", "text": A}],
         })
@@ -315,6 +362,10 @@ async def run(base, port):
         history = await rpc(observer, "thread/list", {"cwd": [str(a), str(b)], "limit": 20})
         check({thread["id"] for thread in history["data"]} == {a_id, b_id},
               "History did not contain the two saved conversations")
+        for thread_id in (a_id, b_id):
+            saved = await rpc(observer, "thread/read", {"threadId": thread_id})
+            check(saved["thread"]["id"] == thread_id and pathlib.Path(saved["thread"]["path"]).is_file(),
+                  "A conversation with turns did not have a saved rollout")
         await verify_question(observer, alpha, bravo, a_id)
         await verify_approval(observer, alpha, bravo, a_id)
 
@@ -397,7 +448,7 @@ def main():
     finally:
         service.shutdown()
         service.server_close()
-    print("Verified two independent Codex TUIs, status and turn routing, composer and steering, "
+    print("Verified Full Access and checkout trust, two independent Codex TUIs, status and turn routing, composer and steering, "
           "multiline Unicode PTY paste, structured answers and approval interruption, "
           "saved history, resume after restart, and fork.")
 

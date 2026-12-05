@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "check": "node scripts/check-architecture.mjs && tsc --noEmit && node --experimental-strip-types --test tests/*.test.mjs && cargo fmt --manifest-path src-tauri/Cargo.toml --check && cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
+    "validate": "npm run check && npm run build && cargo test --locked --manifest-path src-tauri/Cargo.toml && python3 scripts/verify-codex-protocol.py"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

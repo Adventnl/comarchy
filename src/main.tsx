@@ -1,6 +1,5 @@
 import { createRoot } from 'react-dom/client';
-import { App } from './App';
-import '@xterm/xterm/css/xterm.css';
-import './styles.css';
+import { WorkspacePage } from './pages/workspace';
+import './shared/styles/workspace.css';
 
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render(<WorkspacePage />);

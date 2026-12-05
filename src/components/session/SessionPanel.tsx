@@ -1,0 +1,158 @@
+import { useSessionPanel } from '../../hooks/useSessionPanel';
+import { lazy, Suspense, useRef, useState } from 'react';
+import { CircleHelp, Expand, FolderTree, GitBranch, GitFork, GripVertical, Maximize2, Minimize2, Pencil, Play, SquareTerminal, X } from 'lucide-react';
+import { Branches } from '../checkout/Branches';
+import { Composer } from './Composer';
+import { Explorer } from '../checkout/Explorer';
+import { SourceControl } from '../checkout/SourceControl';
+import type { LaunchMode, LaunchRequest, LiveState, Preferences, Repository, Session } from '../../shared/types/workspace';
+
+const tabs = [
+  { title: 'Terminal', Icon: SquareTerminal },
+  { title: 'Explorer', Icon: FolderTree },
+  { title: 'Source Control', Icon: GitBranch },
+  { title: 'Branches', Icon: GitFork },
+] as const;
+
+const Terminal = lazy(() => import('./Terminal').then((module) => ({ default: module.Terminal })));
+
+export function StatusDot({ state }: { state: LiveState['status'] }) {
+  return <span className={'status-dot status-' + state} aria-hidden="true" />;
+}
+
+export function SessionPanel({ session, repo, request, live, preferences, active, terminalFocus, visible, maximized, composer, onFocus, onMaximize, onMoveEarlier, onMoveLater, onClose, onLaunch, onLaunchSettled, onComposer, onSwitchBranch }: {
+  session: Session;
+  repo: Repository;
+  request: LaunchRequest | undefined;
+  live: LiveState | undefined;
+  preferences: Preferences;
+  active: boolean;
+  terminalFocus?: number;
+  visible: boolean;
+  maximized: boolean;
+  composer: boolean;
+  onFocus: () => void;
+  onMaximize: () => void;
+  onMoveEarlier?: () => void;
+  onMoveLater?: () => void;
+  onClose: () => void;
+  onLaunch: (mode: LaunchMode, threadId?: string | null) => void;
+  onLaunchSettled: (message?: string) => void;
+  onComposer: () => void;
+  onSwitchBranch: (branch: string, checkout: string | null) => Promise<boolean>;
+}) {
+  const [moveMenu, setMoveMenu] = useState(false);
+  const moveButton = useRef<HTMLButtonElement>(null);
+  const composing = composer;
+  const id = session.id;
+  const tabButtons = useRef<Array<HTMLButtonElement | null>>([]);
+  const { tab, setTab, branch, error, readyKey, status, thread, resumeThread, checkingResume, launchKey, connect, write, resize, report, start, isStopped, hasFailed, processLabel, editor, chooseComposer, send, clipboard } =
+    useSessionPanel({ session, request, live, visible, plainFolder: repo.plainFolder, terminalFocus, composing, codexPath: preferences.codexPath, onLaunch, onLaunchSettled, onComposer });
+
+  const availableTabs = repo.plainFolder ? tabs.slice(0, 1) : tabs;
+
+  return <article className={'session-panel' + (active ? ' active' : '')} aria-label={session.name} onPointerDown={onFocus} onFocusCapture={onFocus}>
+    <header className="session-header">
+      <div className="session-title">
+        <div className="session-reorder" onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setMoveMenu(false);
+        }} onKeyDown={(event) => {
+          if (event.key === 'Escape' && moveMenu) {
+            event.preventDefault();
+            moveButton.current?.focus();
+            setMoveMenu(false);
+          }
+        }}>
+          <button type="button" ref={moveButton} className="drag-handle" draggable
+            aria-label="Reorder session" aria-expanded={moveMenu} title="Reorder session"
+            disabled={!onMoveEarlier && !onMoveLater} onClick={() => setMoveMenu((open) => !open)}
+            onDragStart={(event) => {
+              setMoveMenu(false);
+              event.dataTransfer.effectAllowed = 'move';
+              event.dataTransfer.setData('application/x-comarchy-session', id);
+            }}><GripVertical /></button>
+          {moveMenu && <div className="session-reorder-options" role="group" aria-label="Reorder session">
+            <button type="button" disabled={!onMoveEarlier} onClick={() => {
+              onMoveEarlier?.();
+              moveButton.current?.focus();
+              setMoveMenu(false);
+            }}>Move earlier</button>
+            <button type="button" disabled={!onMoveLater} onClick={() => {
+              onMoveLater?.();
+              moveButton.current?.focus();
+              setMoveMenu(false);
+            }}>Move later</button>
+          </div>}
+        </div>
+        <StatusDot state={status} />
+        <strong title={session.name}>{session.name}</strong>
+        <span className="checkout-name" title={session.cwd}>{repo.name}</span>
+      </div>
+      <div className="session-actions">
+        <span className={'state-label label-' + status} title={live?.message || processLabel}>{processLabel}</span>
+        <button className="icon-button" title={maximized ? 'Restore grid' : 'Maximize session'}
+          aria-label={maximized ? 'Restore grid' : 'Maximize session'} onClick={onMaximize}>{maximized ? <Minimize2 /> : <Maximize2 />}</button>
+        <button className="icon-button" title="Close session" aria-label="Close session" onClick={onClose}><X /></button>
+      </div>
+    </header>
+    <div className="session-strip">
+      <div className="session-tabs" role="tablist" aria-label={session.name + ' views'}>
+        {availableTabs.map(({ title, Icon }, index) => <button key={title} role="tab" aria-selected={tab === title} title={title} aria-label={title}
+          id={id + '-tab-' + index} aria-controls={id + '-view-' + index} tabIndex={tab === title ? 0 : -1}
+          ref={(button) => { tabButtons.current[index] = button; }}
+          onKeyDown={(event) => {
+            const next = { ArrowLeft: (index + availableTabs.length - 1) % availableTabs.length,
+              ArrowRight: (index + 1) % availableTabs.length, Home: 0, End: availableTabs.length - 1 }[event.key];
+            if (next === undefined) return;
+            event.preventDefault();
+            setTab(availableTabs[next]!.title);
+            tabButtons.current[next]?.focus();
+          }}
+          onClick={() => setTab(title)}><Icon /> <span>{title}</span></button>)}
+      </div>
+      {branch && <span className="branch" title={branch}><GitBranch /> <span>{branch}</span></span>}
+    </div>
+    <div className="session-body">
+      <div className="session-view" id={id + '-view-0'} role="tabpanel" aria-labelledby={id + '-tab-0'} hidden={tab !== 'Terminal'}>
+        {request && <div className="terminal-area">
+          <Suspense fallback={null}>
+            <Terminal key={launchKey} connect={connect} write={write} resize={resize} clipboard={clipboard}
+              visible={visible && tab === 'Terminal'} focusRequest={!composing ? terminalFocus : undefined}
+              optionIsMeta={preferences.optionIsMeta} multilineKey={request.mode === 'codex' ? preferences.multilineKey : 'native'} onError={report} />
+          </Suspense>
+        </div>}
+        {(isStopped || hasFailed) && <div className={'launch-strip' + (!request ? ' launch-empty' : '')}>
+          {hasFailed && <span className="error-text">{error || live?.message || 'Codex encountered an error.'}</span>}
+          {(isStopped || !!error) && <>
+            <button className="primary" disabled={checkingResume} onClick={() => start('codex', resumeThread)}><Play /> {checkingResume ? 'Checking history…' : resumeThread ? 'Resume Codex' : 'Start Codex'}</button>
+            {resumeThread && <button onClick={() => start('codex', null)}>New conversation</button>}
+            <button onClick={() => start('shell')}><SquareTerminal /> Shell</button>
+            {repo.settings.setupProgram && <button onClick={() => start('setup')}>Run setup</button>}
+          </>}
+        </div>}
+        {request?.mode === 'codex' && !isStopped && !hasFailed && (
+          live?.status === 'needsApproval' || live?.status === 'needsInput'
+            ? <div className="terminal-footer attention"><CircleHelp /> {live.status === 'needsApproval' ? 'Review in the terminal' : 'Answer in the terminal'}</div>
+            : <div className="terminal-footer">
+              {live?.canCompose && <button onClick={chooseComposer} title="Compose (⌘⇧Enter)"><Pencil /> Compose</button>}
+              <button onClick={editor} title="Open the Codex prompt editor (Ctrl+G)" disabled={readyKey !== launchKey}><Expand /> Prompt editor</button>
+            </div>
+        )}
+        {composing && <Composer sessionName={session.name} threadId={thread} canCompose={!!live?.canCompose} visible={visible && tab === 'Terminal'}
+          send={send} onClose={onComposer} />}
+      </div>
+      {!repo.plainFolder && <>
+        <div className="session-view" id={id + '-view-1'} role="tabpanel" aria-labelledby={id + '-tab-1'} hidden={tab !== 'Explorer'}>
+          {tab === 'Explorer' && <Explorer key={session.cwd} cwd={session.cwd} />}
+        </div>
+        <div className="session-view" id={id + '-view-2'} role="tabpanel" aria-labelledby={id + '-tab-2'} hidden={tab !== 'Source Control'}>
+          {tab === 'Source Control' && <SourceControl key={session.cwd} cwd={session.cwd} />}
+        </div>
+        <div className="session-view" id={id + '-view-3'} role="tabpanel" aria-labelledby={id + '-tab-3'} hidden={tab !== 'Branches'}>
+          <Branches key={session.cwd} session={session} onSwitch={onSwitchBranch} visible={tab === 'Branches' && visible}
+            agentBusy={request?.mode === 'codex' && !isStopped && ['working', 'needsApproval', 'needsInput'].includes(status)} />
+        </div>
+      </>}
+    </div>
+  </article>;
+}
