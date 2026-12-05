@@ -14,10 +14,22 @@ type Overlay =
   | { type: 'repo' | 'history' | 'worktree' | 'new'; repoId: string; cwd?: string }
   | { type: 'move'; repoId: string; sessionId: string };
 
+function groupSessions(sessions: Session[]) {
+  const groups = new Map<string, Session[]>();
+  for (const session of sessions) {
+    const key = JSON.stringify([session.workspaceId, session.repoId]);
+    const group = groups.get(key) ?? [];
+    if (!groups.has(key)) groups.set(key, group);
+    group.push(session);
+  }
+  return [...groups.values()];
+}
+
 export function App() {
   const [config, setConfig] = useState<Config>();
   const current = useRef<Config | undefined>(undefined);
   const saves = useRef(Promise.resolve());
+  const starting = useRef(new Set<string>());
   const [focus, setFocus] = useState<string | null>(null);
   const [terminalFocus, setTerminalFocus] = useState<{ id: string; request: number }>();
   const [maximized, setMaximized] = useState<string | null>(null);
@@ -32,7 +44,8 @@ export function App() {
   const [width, setWidth] = useState(1200);
   const workspaceSurface = useRef<HTMLElement>(null);
   const workspace = config?.workspaces.find((item) => item.id === config.activeWorkspace);
-  const visible = config?.sessions.filter((session) => session.workspaceId === workspace?.id) ?? [];
+  const groups = groupSessions(config?.sessions ?? []);
+  const visible = groups.flat().filter((session) => session.workspaceId === workspace?.id);
   const selected = visible.find((session) => session.id === focus) ?? visible[0];
   const selectedRepo = workspace?.repositories.find((repo) => repo.id === selected?.repoId) ?? workspace?.repositories[0];
 
@@ -138,15 +151,30 @@ export function App() {
   }
 
   async function launch(session: Session, mode: LaunchMode, threadId: string | null = null, fork = false) {
+    if (starting.current.has(session.id)) return;
+    starting.current.add(session.id);
     try {
+      let cwd = session.cwd;
+      let repo: Repository | undefined;
+      if (mode === 'codex') {
+        repo = current.current?.workspaces.find((item) => item.id === session.workspaceId)
+          ?.repositories.find((item) => item.id === session.repoId);
+        if (!repo) throw new Error('Repository no longer exists.');
+        cwd = await invoke<string>('prepare_agent_checkout', { repository: repo.path, cwd, name: session.name });
+      }
       if (launches[session.id]) await invoke('stop_terminal', { id: session.id });
+      if (cwd !== session.cwd) {
+        await changeCheckout(session, cwd, session.threadId);
+        if (repo) void refreshTrees(repo);
+      }
       setStates((previous) => ({ ...previous, [session.id]: { status: 'idle', threadId: null, turnId: null, message: null, canCompose: false } }));
       setLaunches((previous) => ({ ...previous, [session.id]: { mode, threadId, fork, key: crypto.randomUUID() } }));
       focusTerminal(session.id);
     } catch (reason) { setError(String(reason)); }
+    finally { starting.current.delete(session.id); }
   }
 
-  async function addSession(repo: Repository, name: string, cwd: string, mode: LaunchMode, threadId: string | null = null, fork = false) {
+  async function addSession(repo: Repository, name: string, cwd: string, mode: LaunchMode, threadId: string | null = null, fork = false, after?: string) {
     if (!workspace) return;
     if (threadId && !fork) {
       const existing = current.current?.sessions.find((session) => session.threadId === threadId);
@@ -170,18 +198,34 @@ export function App() {
     setOverlay(undefined);
     setMaximized(null);
     try {
-      await update((previous) => ({ ...previous,
-        sessions: [...previous.sessions, session],
-        workspaces: previous.workspaces.map((item) => item.id === workspace.id
-          ? { ...item, repositories: item.repositories.map((itemRepo) => itemRepo.id === repo.id
-            ? { ...itemRepo, expanded: true, historyPaths: [...new Set([...itemRepo.historyPaths, cwd])] } : itemRepo) }
-          : item),
-      }));
+      await update((previous) => {
+        const sessions = groupsForInsert(previous.sessions, session, after);
+        return {
+          ...previous, sessions,
+          workspaces: previous.workspaces.map((item) => item.id === workspace.id
+            ? { ...item, repositories: item.repositories.map((itemRepo) => itemRepo.id === repo.id
+              ? { ...itemRepo, expanded: true, historyPaths: [...new Set([...itemRepo.historyPaths, cwd])] } : itemRepo) }
+            : item),
+        };
+      });
       await launch(session, mode, threadId, fork);
     } catch (reason) { setError(String(reason)); }
   }
 
+  function groupsForInsert(sessions: Session[], session: Session, after?: string) {
+    const grouped = groupSessions(sessions);
+    const group = grouped.find(([item]) => item?.repoId === session.repoId && item.workspaceId === session.workspaceId);
+    if (!group) return [...grouped.flat(), session];
+    const index = after ? group.findIndex((item) => item.id === after) : -1;
+    group.splice(index < 0 ? group.length : index + 1, 0, session);
+    return grouped.flat();
+  }
+
   async function closeSession(session: Session) {
+    if (starting.current.has(session.id)) {
+      setError('Wait for the terminal to finish opening.');
+      return;
+    }
     try {
       if (launches[session.id] && states[session.id]?.running !== false
         && !await ask('Close this terminal and stop its process?', { title: session.name, kind: 'warning' })) return;
@@ -208,27 +252,66 @@ export function App() {
     } catch (reason) { setError(String(reason)); }
   }
 
+  function changeCheckout(session: Session, cwd: string, threadId: string | null = null) {
+    return update((previous) => ({ ...previous, sessions: previous.sessions.map((item) =>
+      item.id === session.id ? { ...item, cwd, threadId } : item),
+      workspaces: previous.workspaces.map((item) => item.id === session.workspaceId
+        ? { ...item, repositories: item.repositories.map((repo) => repo.id === session.repoId
+          ? { ...repo, historyPaths: [...new Set([...repo.historyPaths, session.cwd, cwd])] } : repo) } : item),
+    }));
+  }
+
+  async function stopSession(session: Session) {
+    await invoke('stop_terminal', { id: session.id });
+    setLaunches((previous) => { const next = { ...previous }; delete next[session.id]; return next; });
+    setStates((previous) => { const next = { ...previous }; delete next[session.id]; return next; });
+    setComposing((previous) => previous === session.id ? null : previous);
+  }
+
+  async function switchBranch(session: Session, branch: string, checkout: string | null) {
+    if (starting.current.has(session.id)) throw new Error('Wait for the terminal to finish opening.');
+    starting.current.add(session.id);
+    try {
+      const running = launches[session.id] && states[session.id]?.running !== false;
+      if (running && !await ask(`Stop this terminal and switch to ${branch}?`, {
+        title: 'Switch branch', kind: 'warning', okLabel: 'Switch branch', cancelLabel: 'Cancel',
+      })) return;
+      if (running) await stopSession(session);
+      const cwd = await invoke<string>('checkout_switch_branch', { cwd: session.cwd, branch });
+      if (cwd !== session.cwd) await changeCheckout(session, cwd);
+      const repo = workspace?.repositories.find((item) => item.id === session.repoId);
+      if (repo && checkout !== session.cwd) void refreshTrees(repo);
+    } finally {
+      starting.current.delete(session.id);
+    }
+  }
+
   async function moveSession(session: Session, cwd: string) {
     if (session.cwd === cwd) return;
+    if (starting.current.has(session.id)) {
+      setError('Wait for the terminal to finish opening.');
+      return;
+    }
     try {
       if (launches[session.id] && states[session.id]?.running !== false
         && !await ask('Stop the current terminal and move the session to this checkout?', { title: session.name, kind: 'warning' })) return;
-      await invoke('stop_terminal', { id: session.id });
-      await update((previous) => ({ ...previous, sessions: previous.sessions.map((item) =>
-        item.id === session.id ? { ...item, cwd, threadId: null } : item),
-        workspaces: previous.workspaces.map((item) => item.id === session.workspaceId
-          ? { ...item, repositories: item.repositories.map((repo) => repo.id === session.repoId
-            ? { ...repo, historyPaths: [...new Set([...repo.historyPaths, session.cwd, cwd])] } : repo) } : item),
-      }));
-      setLaunches((previous) => { const next = { ...previous }; delete next[session.id]; return next; });
-      setStates((previous) => { const next = { ...previous }; delete next[session.id]; return next; });
-      setComposing(null);
+      await stopSession(session);
+      await changeCheckout(session, cwd);
       setOverlay(undefined);
     } catch (reason) { setError(String(reason)); }
   }
 
   useEffect(() => {
     function shortcuts(event: KeyboardEvent) {
+      if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !event.isComposing
+        && event.key.toLowerCase() === 't' && selected && selectedRepo && !overlay) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat && !starting.current.has(selected.id)) {
+          void addSession(selectedRepo, selectedRepo.name + ' shell', selected.cwd, 'shell', null, false, selected.id);
+        }
+        return;
+      }
       if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key === 'Enter' && selected
         && (composing === selected.id || states[selected.id]?.canCompose)) {
         event.preventDefault();
@@ -241,7 +324,7 @@ export function App() {
     }
     window.addEventListener('keydown', shortcuts, true);
     return () => window.removeEventListener('keydown', shortcuts, true);
-  }, [selected?.id, states, composing]);
+  });
 
   function toggleComposer(id: string) {
     if (composing === id) {
@@ -355,7 +438,7 @@ export function App() {
             </div>}
           </div>
           <button className="text-button new-session" title="New session" onClick={() => {
-            if (selectedRepo) openOverlay('new', selectedRepo, selected?.cwd);
+            if (selectedRepo) openOverlay('new', selectedRepo);
             else void addRepository();
           }}><Plus /> New session</button>
         </div>
@@ -372,26 +455,33 @@ export function App() {
         <Grid layout={config.layout} width={width} maximized={maximized} split={config.split}
           onSplit={(key, value) => { void update((previous) => ({ ...previous, split: { ...previous.split, [key]: value } })); }}
           onReorder={(source, target) => { void update((previous) => {
-            const sessions = [...previous.sessions];
-            const from = sessions.findIndex((session) => session.id === source);
-            const to = sessions.findIndex((session) => session.id === target);
-            const dragged = sessions[from];
-            if (!dragged || to < 0 || dragged.workspaceId !== sessions[to]?.workspaceId) return previous;
-            sessions.splice(from, 1);
-            sessions.splice(to, 0, dragged);
-            return { ...previous, sessions };
+            const groups = groupSessions(previous.sessions);
+            const from = groups.findIndex((group) => group.some((session) => session.id === source));
+            const to = groups.findIndex((group) => group.some((session) => session.id === target));
+            const group = groups[from];
+            if (!group || group[0]?.workspaceId !== groups[to]?.[0]?.workspaceId) return previous;
+            if (from === to) {
+              const start = group.findIndex((session) => session.id === source);
+              const end = group.findIndex((session) => session.id === target);
+              group.splice(end, 0, group.splice(start, 1)[0]!);
+            } else {
+              groups.splice(from, 1);
+              groups.splice(to, 0, group);
+            }
+            return { ...previous, sessions: groups.flat() };
           }); }}
-          items={config.sessions.flatMap((session) => {
+          items={groups.flat().flatMap((session) => {
             const repo = config.workspaces.find((item) => item.id === session.workspaceId)?.repositories.find((item) => item.id === session.repoId);
             if (!repo) return [];
             const inView = session.workspaceId === workspace?.id;
-            return [{ id: session.id, visible: inView, content: <SessionPanel session={session} repo={repo} request={launches[session.id]}
+            return [{ id: session.id, group: repo.id, visible: inView, content: <SessionPanel session={session} repo={repo} request={launches[session.id]}
               live={states[session.id]} preferences={config.preferences} active={selected?.id === session.id}
               terminalFocus={terminalFocus?.id === session.id ? terminalFocus.request : undefined}
               visible={inView && (!maximized || maximized === session.id)} maximized={maximized === session.id} composer={composing === session.id}
               onFocus={() => focusSession(session.id)}
               onMaximize={() => setMaximized((value) => value === session.id ? null : session.id)}
               onClose={() => { void closeSession(session); }}
+              onSwitchBranch={(branch, checkout) => switchBranch(session, branch, checkout)}
               onLaunchError={(message) => setStates((previous) => ({ ...previous, [session.id]: {
                 status: 'error', message, threadId: null, turnId: null, canCompose: false, running: false,
               } }))}
@@ -411,8 +501,10 @@ export function App() {
     }} />}
     {overlay?.type === 'repo' && overlayRepo && <RepositoryDialog repo={overlayRepo} onClose={closeOverlay}
       onSave={(settings) => { void editRepo(overlayRepo.id, (repo) => ({ ...repo, settings })); closeOverlay(); }} />}
-    {overlay?.type === 'new' && overlayRepo && <NewSessionDialog repo={overlayRepo} worktrees={trees[overlayRepo.id] ?? []}
-      cwd={overlay.cwd ?? overlayRepo.path} onClose={closeOverlay} onSave={(name, path, mode) => { void addSession(overlayRepo, name, path, mode); }} />}
+    {overlay?.type === 'new' && overlayRepo && workspace && <NewSessionDialog repo={overlayRepo}
+      repositories={workspace.repositories} worktrees={trees[overlayRepo.id] ?? []}
+      cwd={overlay.cwd ?? overlayRepo.path} onSelectRepo={(repo) => openOverlay('new', repo)}
+      onClose={closeOverlay} onSave={(name, path, mode) => { void addSession(overlayRepo, name, path, mode); }} />}
     {overlay?.type === 'move' && overlayRepo && moving && <MoveSessionDialog repo={overlayRepo} worktrees={trees[overlayRepo.id] ?? []}
       session={moving} onClose={closeOverlay} onSave={(path) => { void moveSession(moving, path); }} />}
     {overlay?.type === 'worktree' && overlayRepo && <WorktreeDialog repo={overlayRepo} onClose={closeOverlay} onCreated={(path) => {

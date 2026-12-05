@@ -208,7 +208,7 @@ export function WorktreeDialog({ repo, onClose, onCreated }: {
 export function CheckoutChoices({ root, worktrees, value, onChange }: {
   root: string; worktrees: Worktree[]; value: string; onChange: (path: string) => void;
 }) {
-  return <label>Checkout<select value={value} onChange={(event) => onChange(event.target.value)}>
+  return <label>Checkout<select aria-label="Checkout" value={value} onChange={(event) => onChange(event.target.value)}>
     <option value={root}>{fileName(root)}</option>
     {value !== root && !worktrees.some((tree) => tree.path === value) && <option value={value}>{fileName(value)}</option>}
     {worktrees.filter((tree) => tree.path !== root && !tree.bare).map((tree) =>
@@ -228,17 +228,25 @@ export function MoveSessionDialog({ repo, worktrees, session, onClose, onSave }:
   </Dialog>;
 }
 
-export function NewSessionDialog({ repo, worktrees, cwd, onClose, onSave }: {
-  repo: Repository; worktrees: Worktree[]; cwd: string; onClose: () => void;
+export function NewSessionDialog({ repo, repositories, worktrees, cwd, onSelectRepo, onClose, onSave }: {
+  repo: Repository; repositories: Repository[]; worktrees: Worktree[]; cwd: string;
+  onSelectRepo: (repo: Repository) => void; onClose: () => void;
   onSave: (name: string, path: string, mode: 'codex' | 'shell') => void;
 }) {
   const [name, setName] = useState('');
-  const [path, setPath] = useState(cwd);
+  const [checkout, setCheckout] = useState<{ repoId: string; path: string }>();
+  const path = checkout?.repoId === repo.id ? checkout.path : cwd;
   const [mode, setMode] = useState<'codex' | 'shell'>('codex');
   return <Dialog title="New session" onClose={onClose}>
     <form className="edit-form" onSubmit={(event) => { event.preventDefault(); onSave(name.trim() || fileName(path), path, mode); }}>
       <label>Name<input autoFocus value={name} placeholder={fileName(path)} maxLength={80} onChange={(event) => setName(event.target.value)} /></label>
-      <CheckoutChoices root={repo.path} worktrees={worktrees} value={path} onChange={setPath} />
+      <label>Repository<select aria-label="Repository" value={repo.id} onChange={(event) => {
+        const selected = repositories.find((item) => item.id === event.target.value);
+        if (selected) { setCheckout(undefined); onSelectRepo(selected); }
+      }}>
+        {repositories.map((item) => <option key={item.id} value={item.id} title={item.path}>{item.name}</option>)}
+      </select></label>
+      <CheckoutChoices root={repo.path} worktrees={worktrees} value={path} onChange={(path) => setCheckout({ repoId: repo.id, path })} />
       <label>Process<select value={mode} onChange={(event) => setMode(event.target.value as 'codex' | 'shell')}><option value="codex">Codex</option><option value="shell">Shell</option></select></label>
       <footer><button type="button" onClick={onClose}>Cancel</button><button className="primary"><GitBranch /> Open</button></footer>
     </form>

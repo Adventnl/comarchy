@@ -1,0 +1,242 @@
+use super::{
+    protocol::{connect_rpc, rpc},
+    relay::{interrupt, run_relay, Relay, Route},
+    server::Server,
+    thread_state::ThreadState,
+    HistoryPage, HistoryThread, Observe, Status,
+};
+use futures_util::future::join_all;
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::{Arc, Mutex},
+};
+use tokio::net::UnixListener;
+
+#[derive(Default)]
+pub struct CodexManager {
+    process: Mutex<Option<Server>>,
+    routes: Mutex<HashMap<String, Relay>>,
+}
+
+impl CodexManager {
+    pub fn open(
+        &self,
+        executable: &Path,
+        id: &str,
+        cwd: &Path,
+        emit: Observe,
+    ) -> Result<String, String> {
+        let checkout = cwd.canonicalize().map_err(|error| error.to_string())?;
+        self.with_server(executable, |server| {
+            let directory =
+                tempfile::tempdir_in(server.directory.path()).map_err(|error| error.to_string())?;
+
+            let path = directory.path().join("t");
+            let route = Arc::new(Route {
+                server_path: server.path.clone(),
+                checkout,
+                model: Mutex::new(ThreadState::default()),
+                sending: Mutex::new(()),
+                emit,
+            });
+            let listener = tauri::async_runtime::block_on(async {
+                UnixListener::bind(&path).map_err(|error| error.to_string())
+            })?;
+            let handle = Arc::clone(&route);
+            let task = tauri::async_runtime::spawn(async move {
+                let _directory = directory;
+                if let Err(error) = run_relay(listener, Arc::clone(&handle)).await {
+                    handle
+                        .update(|model| {
+                            model.status = Status::Disconnected;
+                            model.waiting = None;
+                            model.requests.clear();
+                            model.live.message = Some(error);
+                        })
+                        .await;
+                }
+            });
+            self.routes
+                .lock()
+                .unwrap()
+                .insert(id.to_owned(), Relay { route, task });
+            Ok(format!("unix://{}", path.display()))
+        })
+    }
+
+    pub fn close(&self, id: &str) {
+        let (relay, shared_thread) = {
+            let mut routes = self.routes.lock().unwrap();
+            let Some(relay) = routes.remove(id) else {
+                return;
+            };
+            let thread_id = relay.route.model.lock().unwrap().thread_id.clone();
+            let shared_thread = routes.values().any(|other| {
+                if other.route.server_path != relay.route.server_path {
+                    return false;
+                }
+                let other = &other.route.model.lock().unwrap();
+                other.status != Status::Disconnected && other.thread_id == thread_id
+            });
+            (relay, shared_thread)
+        };
+        if !shared_thread {
+            tauri::async_runtime::block_on(interrupt(&relay.route));
+        }
+    }
+
+    pub fn shutdown(&self) {
+        let mut process = self.process.lock().unwrap();
+        let routes = std::mem::take(&mut *self.routes.lock().unwrap());
+        tauri::async_runtime::block_on(join_all(
+            routes.values().map(|relay| interrupt(&relay.route)),
+        ));
+        drop(routes);
+        process.take();
+    }
+
+    pub fn send(&self, id: &str, text: &str, expected_thread_id: &str) -> Result<(), String> {
+        if text.trim().is_empty() {
+            return Err("Enter an instruction.".into());
+        }
+        let route = self.route(id)?;
+        let _sending = route
+            .sending
+            .try_lock()
+            .map_err(|_| "An instruction is already being sent to this terminal.".to_owned())?;
+        tauri::async_runtime::block_on(async {
+            let mut connection = connect_rpc(&route.server_path).await?;
+            let live = route.model.lock().unwrap().live.clone();
+            if live.thread_id.as_deref() != Some(expected_thread_id) {
+                return Err("The terminal switched conversations. Reopen the composer.".into());
+            }
+            if !live.can_compose {
+                return Err("Use the terminal to continue this conversation.".into());
+            }
+            let input = json!([{ "type": "text", "text": text, "text_elements": [] }]);
+            let (method, params) = match live.turn_id {
+                Some(turn_id) => (
+                    "turn/steer",
+                    json!({
+                        "threadId": expected_thread_id, "expectedTurnId": turn_id, "input": input
+                    }),
+                ),
+                None => (
+                    "turn/start",
+                    json!({ "threadId": expected_thread_id, "input": input }),
+                ),
+            };
+            rpc(&mut connection, method, params).await.map(|_| ())
+        })
+    }
+
+    pub fn history(
+        &self,
+        executable: &Path,
+        cwds: &[String],
+        search: Option<&str>,
+        cursor: Option<&str>,
+    ) -> Result<HistoryPage, String> {
+        if cwds.is_empty() {
+            return Ok(HistoryPage {
+                data: Vec::new(),
+                next_cursor: None,
+            });
+        }
+        let path = self.with_server(executable, |server| Ok(server.path.clone()))?;
+        tauri::async_runtime::block_on(async {
+            let mut connection = connect_rpc(&path).await?;
+            let result = rpc(
+                &mut connection,
+                "thread/list",
+                json!({
+                    "cwd": cwds, "searchTerm": search, "cursor": cursor,
+                    "sortKey": "updated_at", "limit": 40, "currentAccountOnly": true
+                }),
+            )
+            .await?;
+            serde_json::from_value(result).map_err(|error| error.to_string())
+        })
+    }
+
+    pub fn inspect(&self, executable: &Path, thread_id: &str) -> Result<HistoryThread, String> {
+        let path = self.with_server(executable, |server| Ok(server.path.clone()))?;
+        tauri::async_runtime::block_on(async {
+            let mut connection = connect_rpc(&path).await?;
+            let result = rpc(
+                &mut connection,
+                "thread/read",
+                json!({ "threadId": thread_id }),
+            )
+            .await?;
+            let mut thread: HistoryThread = serde_json::from_value(result["thread"].clone())
+                .map_err(|error| error.to_string())?;
+            let recent = rpc(
+                &mut connection,
+                "thread/turns/list",
+                json!({
+                    "threadId": thread_id, "limit": 1, "sortDirection": "desc", "itemsView": "full"
+                }),
+            )
+            .await;
+            if let Some(preview) = recent.ok().as_ref().and_then(recent_preview) {
+                thread.preview = preview;
+            }
+            Ok(thread)
+        })
+    }
+
+    fn route(&self, id: &str) -> Result<Arc<Route>, String> {
+        self.routes
+            .lock()
+            .unwrap()
+            .get(id)
+            .map(|relay| Arc::clone(&relay.route))
+            .ok_or_else(|| "Structured Codex control is unavailable for this terminal.".into())
+    }
+
+    fn with_server<T>(
+        &self,
+        executable: &Path,
+        run: impl FnOnce(&Server) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut process = self.process.lock().unwrap();
+        if let Some(server) = process.as_mut() {
+            if matches!(server.child.try_wait(), Ok(None)) {
+                if server.executable == executable {
+                    return run(server);
+                }
+                if !self.routes.lock().unwrap().is_empty() {
+                    return Err(
+                        "Close live Codex terminals before switching the executable.".into(),
+                    );
+                }
+            }
+        }
+        process.take();
+        let server = Server::start(executable)?;
+        let result = run(&server);
+        *process = Some(server);
+        result
+    }
+}
+
+fn recent_preview(result: &Value) -> Option<String> {
+    let turn = result["data"].as_array()?.first()?;
+    let text =
+        turn["items"]
+            .as_array()?
+            .iter()
+            .rev()
+            .find_map(|item| match item["type"].as_str()? {
+                "agentMessage" => item["text"].as_str(),
+                "userMessage" => item["content"]
+                    .as_array()?
+                    .iter()
+                    .find_map(|part| part["text"].as_str()),
+                _ => None,
+            })?;
+    Some(text.chars().take(240).collect())
+}

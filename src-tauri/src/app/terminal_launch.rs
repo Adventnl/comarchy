@@ -1,0 +1,304 @@
+use super::session_events::{publish, terminal_exit, Running, RunningSession};
+use crate::{
+    checkout::{self, CheckoutLease, CheckoutState},
+    codex::{CodexManager, LiveState, Status},
+    platform::{
+        background,
+        launch_env::{find_shell, installed_codex},
+        process::run_with_timeout,
+    },
+    pty::{Launch, PtyManager},
+    workspace::{self, Preferences, RepositorySettings, WorkspaceStore},
+};
+use serde::Deserialize;
+use std::sync::{atomic::Ordering, Arc};
+use tauri::{
+    ipc::{Channel, InvokeBody, InvokeResponseBody, Request},
+    AppHandle, Manager,
+};
+
+#[derive(Deserialize, Copy, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+enum Mode {
+    Codex,
+    Shell,
+    Setup,
+}
+
+const MAX_TERMINALS: usize = 6;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TerminalRequest {
+    id: String,
+    token: String,
+    mode: Mode,
+    thread_id: Option<String>,
+    fork: bool,
+    rows: u16,
+    cols: u16,
+}
+
+#[tauri::command]
+pub(super) async fn start_terminal(
+    app: AppHandle,
+    request: Request<'_>,
+    on_data: Channel<InvokeResponseBody>,
+) -> Result<(), String> {
+    let InvokeBody::Json(body) = request.body() else {
+        return Err("Expected a terminal launch request.".into());
+    };
+    let request = TerminalRequest::deserialize(body)
+        .map_err(|error| format!("Invalid terminal launch request: {error}"))?;
+    background(move || launch_terminal(&app, request, on_data)).await
+}
+
+fn launch_terminal(
+    app: &AppHandle,
+    request: TerminalRequest,
+    on_data: Channel<InvokeResponseBody>,
+) -> Result<(), String> {
+    let running = app.state::<Running>();
+    let _operation = running
+        .operations
+        .lock()
+        .map_err(|error| error.to_string())?;
+    let ptys = app.state::<PtyManager>();
+    check_launch(&running, &ptys, &request)?;
+    let (mut launch, lease, preferences) = prepare_launch(app, &request)?;
+    let TerminalRequest {
+        id,
+        token,
+        mode,
+        thread_id,
+        ..
+    } = request;
+    running
+        .sessions
+        .lock()
+        .map_err(|error| error.to_string())?
+        .insert(
+            id.clone(),
+            RunningSession {
+                token: token.clone(),
+                state: LiveState::default(),
+                closing: false,
+            },
+        );
+    if mode == Mode::Codex {
+        configure_codex(app, &id, &token, &mut launch, &preferences);
+        if let Some(thread) = thread_id {
+            launch.args.push(thread.into());
+        }
+    }
+
+    let exit_app = app.clone();
+    let exit_id = id.clone();
+    let exit_token = token.clone();
+    if let Err(error) = ptys.start(token, launch, on_data, move |status| {
+        if exit_app
+            .state::<Running>()
+            .receives_updates(&exit_id, &exit_token)
+        {
+            exit_app.state::<CodexManager>().close(&exit_id);
+        }
+        terminal_exit(&exit_app, &exit_id, &exit_token, status);
+        drop(lease);
+    }) {
+        running
+            .sessions
+            .lock()
+            .map_err(|error| error.to_string())?
+            .remove(&id);
+        app.state::<CodexManager>().close(&id);
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn check_launch(
+    running: &Running,
+    ptys: &PtyManager,
+    request: &TerminalRequest,
+) -> Result<(), String> {
+    if running.quit.load(Ordering::Acquire) {
+        return Err("Comarchy is quitting.".into());
+    }
+    if uuid::Uuid::parse_str(&request.token).is_err() {
+        return Err("Invalid terminal launch ID.".into());
+    }
+    if request
+        .thread_id
+        .as_deref()
+        .is_some_and(|thread| uuid::Uuid::parse_str(thread).is_err())
+    {
+        return Err("Invalid conversation ID.".into());
+    }
+    let sessions = running.sessions.lock().map_err(|error| error.to_string())?;
+    if sessions
+        .get(&request.id)
+        .is_some_and(|session| ptys.contains(&session.token))
+    {
+        return Err("This terminal is already running.".into());
+    }
+    if sessions.len() >= MAX_TERMINALS {
+        return Err(
+            "Stop a terminal before opening another. Six terminals can run at once.".into(),
+        );
+    }
+    Ok(())
+}
+
+fn prepare_launch(
+    app: &AppHandle,
+    request: &TerminalRequest,
+) -> Result<(Launch, CheckoutLease, Preferences), String> {
+    let (repo_path, cwd, settings, preferences) = app.state::<WorkspaceStore>().read(|config| {
+        let (session, repository) = config.session_repository(&request.id)?;
+        Ok::<_, String>((
+            repository.path.clone(),
+            session.cwd.clone(),
+            repository.settings.clone(),
+            config.preferences.clone(),
+        ))
+    })?;
+    let cwd = checkout::git::same_checkout_family(&repo_path, &cwd)?;
+    let checkout = app.state::<CheckoutState>();
+    let lease = if request.mode == Mode::Codex {
+        let lease = checkout.protect(&cwd)?;
+        checkout::require_agent_branch(&cwd)?;
+        lease
+    } else {
+        checkout.protect_shell(&cwd)?
+    };
+    let env = workspace::environment(&settings, &cwd)?
+        .into_iter()
+        .map(|(key, value)| (key.into(), value.into()))
+        .collect();
+    let (program, args) = request.command(&settings, &preferences)?;
+    let launch = Launch {
+        program,
+        args,
+        cwd,
+        rows: request.rows,
+        cols: request.cols,
+        env,
+    };
+    Ok((launch, lease, preferences))
+}
+
+impl TerminalRequest {
+    fn command(
+        &self,
+        settings: &RepositorySettings,
+        preferences: &Preferences,
+    ) -> Result<(std::path::PathBuf, Vec<std::ffi::OsString>), String> {
+        match self.mode {
+            Mode::Codex => {
+                let command =
+                    self.thread_id
+                        .as_ref()
+                        .map(|_| if self.fork { "fork" } else { "resume" });
+                Ok((
+                    installed_codex(&preferences.codex_path)?,
+                    command.into_iter().map(Into::into).collect(),
+                ))
+            }
+            Mode::Shell => Ok((find_shell(), vec!["-l".into()])),
+            Mode::Setup if settings.setup_program.is_empty() => {
+                Err("Set the setup executable in repository settings.".into())
+            }
+            Mode::Setup => Ok((
+                (&settings.setup_program).into(),
+                settings.setup_args.iter().map(Into::into).collect(),
+            )),
+        }
+    }
+}
+
+fn configure_codex(
+    app: &AppHandle,
+    id: &str,
+    token: &str,
+    launch: &mut Launch,
+    preferences: &Preferences,
+) {
+    // A remote TUI otherwise defaults to the App Server's working directory.
+    launch
+        .args
+        .extend(["--cd".into(), launch.cwd.as_os_str().to_owned()]);
+    let route = if preferences.structured && launch.env.is_empty() {
+        let handle = app.clone();
+        let event_id = id.to_owned();
+        let event_token = token.to_owned();
+        app.state::<CodexManager>().open(
+            &launch.program,
+            id,
+            &launch.cwd,
+            Arc::new(move |state| publish(&handle, &event_id, &event_token, state, true)),
+        )
+    } else {
+        Err(if launch.env.is_empty() {
+            "Structured session status is off.".into()
+        } else {
+            "This checkout uses its own environment.".into()
+        })
+    };
+    match route {
+        Ok(endpoint) => launch.args.extend(["--remote".into(), endpoint.into()]),
+        Err(reason) => {
+            if supports_standalone(&launch.program) {
+                launch.args.push("--no-daemon".into());
+            }
+            publish(
+                app,
+                id,
+                token,
+                LiveState {
+                    status: Status::Unknown,
+                    message: Some(reason),
+                    ..LiveState::default()
+                },
+                true,
+            );
+        }
+    }
+}
+
+fn supports_standalone(program: &std::path::Path) -> bool {
+    use std::{
+        process::{Command, Stdio},
+        time::Duration,
+    };
+    let mut command = Command::new(program);
+    command.arg("--help").stdin(Stdio::null());
+    run_with_timeout(&mut command, "Codex help", Duration::from_secs(5))
+        .is_ok_and(|output| output.contains("--no-daemon"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn terminal_launch_accepts_existing_ipc_payload() {
+        let body = json!({
+            "id": "session",
+            "token": "launch-token",
+            "mode": "codex",
+            "threadId": "thread",
+            "fork": true,
+            "rows": 24,
+            "cols": 80,
+            "onData": "__CHANNEL__:5"
+        });
+        let launch = TerminalRequest::deserialize(&body).unwrap();
+        assert_eq!(launch.id, "session");
+        assert_eq!(launch.token, "launch-token");
+        assert!(launch.mode == Mode::Codex);
+        assert_eq!(launch.thread_id.as_deref(), Some("thread"));
+        assert!(launch.fork);
+        assert_eq!((launch.rows, launch.cols), (24, 80));
+    }
+}

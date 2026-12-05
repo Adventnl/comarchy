@@ -3,6 +3,7 @@ import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from
 
 export interface GridItem {
   id: string;
+  group: string;
   visible: boolean;
   content: ReactNode;
 }
@@ -55,6 +56,9 @@ export function Grid({ items, layout, width, maximized, split, onSplit, onReorde
   const rowPositions = positions(rowWeights);
   let itemIndex = 0;
   const geometry = new Map<string, CSSProperties>();
+  const groupSizes = new Map<string, number>();
+  for (const item of visible) groupSizes.set(item.group, (groupSizes.get(item.group) ?? 0) + 1);
+  const outlines: Array<{ group: string; key: string; top: number; left: number; width: number; height: number }> = [];
 
   function resize(event: ReactPointerEvent<HTMLDivElement>, key: string, values: number[], index: number, horizontal: boolean) {
     const box = surface.current?.getBoundingClientRect();
@@ -92,9 +96,27 @@ export function Grid({ items, layout, width, maximized, split, onSplit, onReorde
     const key = topology + ':' + row;
     const values = sizes(key, count);
     const columns = positions(values);
-    columns.forEach(([left, columnWidth]) => {
+    let segment: { group: string; left: number } | undefined;
+    columns.forEach(([left, columnWidth], column) => {
       const item = visible[itemIndex++];
-      if (item) geometry.set(item.id, { top: top + '%', left: left + '%', width: columnWidth + '%', height: height + '%' });
+      if (!item) return;
+      const grouped = (groupSizes.get(item.group) ?? 0) > 1;
+      geometry.set(item.id, {
+        top: top + '%', left: left + '%', width: columnWidth + '%', height: height + '%',
+        padding: grouped ? 5 : undefined,
+      });
+      if (!grouped) return;
+      if (segment?.group !== item.group) segment = { group: item.group, left };
+      if (column === columns.length - 1 || visible[itemIndex]?.group !== item.group) {
+        const segmentLeft = segment.left;
+        const segmentWidth = left + columnWidth - segmentLeft;
+        const above = outlines.find((outline) => outline.group === item.group
+          && Math.abs(outline.top + outline.height - top) < 0.001
+          && Math.abs(outline.left - segmentLeft) < 0.001
+          && Math.abs(outline.width - segmentWidth) < 0.001);
+        if (above) above.height += height;
+        else outlines.push({ group: item.group, key: item.id, top, left: segmentLeft, width: segmentWidth, height });
+      }
     });
     return columns.slice(1).map(([left], index) => (
       <div className="divider divider-x" key={key + ':' + index} title="Resize columns" role="separator"
@@ -110,7 +132,11 @@ export function Grid({ items, layout, width, maximized, split, onSplit, onReorde
 
   const narrow = !maximized && visible.length > 1;
   return <div className="grid-scroll">
-    <div ref={surface} className="panel-grid" style={{ minHeight: narrow ? rows.length * 118 : undefined }}>
+    <div ref={surface} className="panel-grid" style={{ minHeight: narrow ? rows.length * 180 : undefined }}>
+      {!maximized && outlines.map(({ key, top, left, width, height }) =>
+        <div key={key} className="repo-outline" aria-hidden="true" style={{
+          top: top + '%', left: left + '%', width: width + '%', height: height + '%',
+        }} />)}
       {items.map(({ id, content }) => (
         <div key={id} className="panel-slot" hidden={!geometry.has(id) || (!!maximized && maximized !== id)}
           style={maximized === id ? { inset: 0 } : geometry.get(id)}

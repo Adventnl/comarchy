@@ -54,8 +54,7 @@ type GitAction =
   | { kind: 'discard'; path: string; untracked: boolean; confirmed: true }
   | { kind: 'diff'; path: string; oldPath: string | null; staged: boolean; untracked: boolean }
   | { kind: 'commit'; message: string }
-  | { kind: 'createBranch' | 'compare'; branch: string }
-  | { kind: 'switchBranch'; branch: string; confirmed: true };
+  | { kind: 'createBranch' | 'compare'; branch: string };
 
 interface Subscription {
   callbacks: Set<() => void>;
@@ -376,7 +375,7 @@ export function SourceControl({ cwd }: { cwd: string }) {
   const [branches, setBranches] = useState<string[]>([]);
   const [branch, setBranch] = useState('');
   const [newBranch, setNewBranch] = useState('');
-  const [mode, setMode] = useState<'createBranch' | 'switchBranch' | 'compare'>();
+  const [mode, setMode] = useState<'createBranch' | 'compare'>();
   const actionLock = useRef(false);
   const locked = busy || !!snapshot?.locked;
 
@@ -393,7 +392,7 @@ export function SourceControl({ cwd }: { cwd: string }) {
       } else {
         const messages: Partial<Record<GitAction['kind'], string>> = {
           commit: 'Committed', fetch: 'Fetched', push: 'Pushed', pull: 'Pulled', createBranch: 'Branch created',
-          switchBranch: 'Branch switched', stash: 'Changes stashed', stashPop: 'Stash restored',
+          stash: 'Changes stashed', stashPop: 'Stash restored',
         };
         setFeedback(messages[action.kind] ?? '');
         refresh();
@@ -410,7 +409,7 @@ export function SourceControl({ cwd }: { cwd: string }) {
   };
 
   useEffect(() => {
-    if (mode !== 'switchBranch' && mode !== 'compare') return;
+    if (mode !== 'compare') return;
     let current = true;
     void invoke<TextReply>('checkout_git', { cwd, action: { kind: 'branches' } }).then(({ text }) => {
       if (current) setBranches(text.trim().split('\n').filter(Boolean));
@@ -429,7 +428,7 @@ export function SourceControl({ cwd }: { cwd: string }) {
 
   const menu = (value: string) => {
     setMode(undefined);
-    if (value === 'createBranch' || value === 'switchBranch' || value === 'compare') {
+    if (value === 'createBranch' || value === 'compare') {
       setBranch('');
       setMode(value);
     } else if (value === 'history') {
@@ -471,7 +470,6 @@ export function SourceControl({ cwd }: { cwd: string }) {
         <option value="stageAll" disabled={locked}>Stage all</option>
         <option value="unstageAll" disabled={locked}>Unstage all</option>
         <option value="createBranch" disabled={locked}>Create branch</option>
-        <option value="switchBranch" disabled={locked}>Switch branch</option>
         <option value="compare">Compare branches</option>
         <option value="stash" disabled={locked}>Stash changes</option>
         <option value="stashPop" disabled={locked}>Apply latest stash</option>
@@ -484,12 +482,6 @@ export function SourceControl({ cwd }: { cwd: string }) {
         void run({ kind: 'createBranch', branch: newBranch.trim() }).then((success) => {
           if (success) { setMode(undefined); setNewBranch(''); }
         });
-      } else if (mode === 'switchBranch' && branch) {
-        void confirm(`Switch this checkout to ${branch}?`, 'Switch branch').then((approved) => {
-          if (approved) void run({ kind: 'switchBranch', branch, confirmed: true }).then((success) => {
-            if (success) setMode(undefined);
-          });
-        });
       } else if (mode === 'compare' && branch) {
         void run({ kind: 'compare', branch }, { title: `Changes from the merge base to ${branch}`, diff: true });
       }
@@ -501,8 +493,8 @@ export function SourceControl({ cwd }: { cwd: string }) {
             <option value="" disabled>Select branch</option>
             {branches.filter((name) => name !== snapshot?.branch).map((name) => <option key={name}>{name}</option>)}
           </select>}
-      <button type="submit" disabled={mode === 'createBranch' ? locked || !newBranch.trim() : !branch || (locked && mode === 'switchBranch')}>
-        {mode === 'createBranch' ? 'Create' : mode === 'switchBranch' ? 'Switch' : 'Compare'}
+      <button type="submit" disabled={mode === 'createBranch' ? locked || !newBranch.trim() : !branch}>
+        {mode === 'createBranch' ? 'Create' : 'Compare'}
       </button>
       <button type="button" className="icon-button" title="Cancel branch action" aria-label="Cancel branch action" onClick={() => setMode(undefined)}><X /></button>
     </form>}

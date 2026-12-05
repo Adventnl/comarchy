@@ -66,7 +66,7 @@ export interface LiveState {
 }
 
 export type LaunchMode = 'codex' | 'shell' | 'setup';
-export type Tab = 'Terminal' | 'Explorer' | 'Source Control';
+export type Tab = 'Terminal' | 'Explorer' | 'Source Control' | 'Branches';
 
 export interface LaunchRequest {
   mode: LaunchMode;

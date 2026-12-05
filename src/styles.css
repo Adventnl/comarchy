@@ -138,6 +138,8 @@ button.layout-select[aria-expanded='true'] { border-color: #36393d; background: 
 .grid-scroll { height: 100%; overflow: auto; }
 .panel-grid { position: relative; height: 100%; width: 100%; }
 .panel-slot { position: absolute; padding: 3px; }
+.repo-outline { position: absolute; pointer-events: none; }
+.repo-outline::before { content: ''; position: absolute; inset: 1px; border: 1px solid #344151; border-radius: 10px; background: #23334845; }
 .session-panel { height: 100%; min-width: 0; display: flex; flex-direction: column; background: var(--panel); border: 1px solid #34373b; border-radius: 7px; overflow: hidden; container-type: inline-size; }
 .session-panel.active { border-color: #6489b9; }
 .session-header { flex: 0 0 29px; display: flex; align-items: center; justify-content: space-between; gap: 4px; background: #1b1d20; border-bottom: 1px solid #2e3034; padding-right: 3px; user-select: none; }
@@ -163,8 +165,8 @@ button.layout-select[aria-expanded='true'] { border-color: #36393d; background: 
 .label-error, .label-disconnected { color: var(--red); }
 
 .session-strip { flex: 0 0 29px; display: flex; align-items: center; justify-content: space-between; gap: 5px; padding-inline: 6px; border-bottom: 1px solid #2a2d31; background: #17191c; user-select: none; }
-.session-tabs { display: flex; align-self: stretch; min-width: 0; }
-.session-tabs button { gap: 5px; padding-inline: 6px; border: 0; border-bottom: 1px solid transparent; border-radius: 0; background: transparent; color: #a0a6ae; font-size: 11px; }
+.session-tabs { display: flex; flex: 0 0 auto; align-self: stretch; }
+.session-tabs button { gap: 5px; padding-inline: 6px; border: 0; border-bottom: 1px solid transparent; border-radius: 0; background: transparent; color: #a0a6ae; font-size: 11px; white-space: nowrap; }
 .session-tabs button[aria-selected='true'] { border-bottom-color: #7d9fc8; color: #e2e7ef; }
 .session-tabs svg { width: 12px; height: 12px; }
 .branch { display: flex; align-items: center; gap: 4px; min-width: 0; font: 10px var(--mono); color: var(--muted); }
@@ -222,4 +224,10 @@ button.history-summary { flex: 1; min-width: 0; justify-content: flex-start; tex
   .session-tabs button { padding-inline: 4px; gap: 3px; }
   .session-tabs svg { display: none; }
   .branch { font-size: 9px; }
+}
+
+@container (max-width: 235px) {
+  .session-tabs button { padding-inline: 7px; }
+  .session-tabs button > span { display: none; }
+  .session-tabs svg { display: block; }
 }

@@ -1,6 +1,6 @@
 # Comarchy
 
-Comarchy is a macOS workspace for up to six real Codex CLI or shell terminals. Each session has its own checkout, Terminal, Explorer, and Source Control.
+Comarchy is a macOS workspace for up to six real Codex CLI or shell terminals. Each session has Terminal, Explorer, Source Control, and Branches views for its checkout.
 
 ## Run on macOS
 
@@ -13,8 +13,10 @@ npm run tauri dev
 
 Build a local Mac application with `npm run tauri build`. Cargo places the app in `src-tauri/target/release/bundle/macos/` by default. In Settings, set an absolute Codex executable path if auto-detection misses your installation. Comarchy uses your existing Codex configuration, authentication, and permissions.
 
-- Add a Git repository with the native folder picker. Open a session at its main checkout or at a worktree. The repository actions menu also creates worktrees and moves a stopped session to another checkout.
-- Drag a panel by its grip, drag the dividers to resize, or maximize a session. The layout menu switches between wide and tall grids. Changing tabs keeps the terminal and its scrollback alive.
+- Add a Git repository with the native folder picker. **New session** opens with the focused repository selected and lets you choose any repository in the workspace. Starting Codex from the default branch or a detached checkout creates a linked worktree on a new `codex/<session-name>-<id>` branch. The worktree starts from committed files. Choose an existing feature checkout to continue on that branch.
+- Panels are grouped by repository. **Ctrl+T** opens a shell beside the selected session in the same checkout. Drag a panel by its grip to reorder it within its group or move the group, drag the dividers to resize, or maximize a session.
+- **Branches** shows local and fetched origin branches and their ahead and behind counts against the default branch. Fetch to update the comparison. Switching a running session asks before stopping its terminal.
+- **PR & Merge** requires an authenticated GitHub CLI and a GitHub.com `origin`. Confirm to commit all unignored changes, push the feature branch, and open and merge a pull request into the default branch. Codex writes the PR description. Git and GitHub CLI handle the rest. If GitHub blocks a merge, resolve the requirements and retry to reuse the open PR.
 - Use **Compose** or **⌘⇧Enter** for multiline instructions. Use the native terminal for structured questions and approvals. **Prompt editor** invokes Codex’s Ctrl+G binding for `$VISUAL` or `$EDITOR`. Configure native bindings with `/keymap`.
 - Open **Previous sessions** under a repository to search, resume, or fork. Closing the window hides it and keeps processes running. Quitting stops them. Reopening the app restores workspace organization and offers to resume saved conversations.
 - Allow Comarchy notifications when macOS asks. Choose which session changes notify you in Settings.
@@ -30,6 +32,12 @@ When the installed CLI cannot use the structured adapter, or a checkout has a cu
 [Codex App Server protocol](https://learn.chatgpt.com/docs/app-server) · [Codex keymaps and prompt editor](https://learn.chatgpt.com/docs/cli-customization)
 
 Windows requires separate runtime and packaging verification.
+
+## Rust backend
+
+`app` owns Tauri setup and session orchestration. `checkout` owns Git operations, file browsing, and mutation leases. `codex` owns the App Server supervisor, socket relay, and thread state. `pty` owns child processes and terminal I/O, `workspace` owns the saved configuration, and `platform` owns executable discovery and subprocess I/O.
+
+Hold a checkout lease from terminal preparation through process exit. Git mutations acquire a repository guard and optionally reserve the checkout they change. Workspace writes use atomic replacement, and thread updates roll back in memory if persistence fails.
 
 ## Verification
 

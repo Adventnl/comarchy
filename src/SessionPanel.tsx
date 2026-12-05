@@ -1,16 +1,18 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type { Channel } from '@tauri-apps/api/core';
 import { invoke } from '@tauri-apps/api/core';
-import { CircleHelp, Expand, FolderTree, GitBranch, GripVertical, Maximize2, Minimize2, Pencil, Play, SquareTerminal, X } from 'lucide-react';
+import { CircleHelp, Expand, FolderTree, GitBranch, GitFork, GripVertical, Maximize2, Minimize2, Pencil, Play, SquareTerminal, X } from 'lucide-react';
+import { Branches } from './Branches';
 import { Composer } from './Composer';
 import { Explorer, SourceControl, watchCheckout } from './checkout';
 import type { LaunchMode, LaunchRequest, LiveState, Preferences, Repository, Session, Tab } from './model';
-import { fileName, statusLabel } from './model';
+import { statusLabel } from './model';
 
 const tabs = [
   { title: 'Terminal', Icon: SquareTerminal },
   { title: 'Explorer', Icon: FolderTree },
   { title: 'Source Control', Icon: GitBranch },
+  { title: 'Branches', Icon: GitFork },
 ] as const;
 
 const Terminal = lazy(() => import('./Terminal').then((module) => ({ default: module.Terminal })));
@@ -19,7 +21,7 @@ export function StatusDot({ state }: { state: LiveState['status'] }) {
   return <span className={'status-dot status-' + state} aria-hidden="true" />;
 }
 
-export function SessionPanel({ session, repo, request, live, preferences, active, terminalFocus, visible, maximized, composer, onFocus, onMaximize, onClose, onLaunch, onLaunchError, onComposer }: {
+export function SessionPanel({ session, repo, request, live, preferences, active, terminalFocus, visible, maximized, composer, onFocus, onMaximize, onClose, onLaunch, onLaunchError, onComposer, onSwitchBranch }: {
   session: Session;
   repo: Repository;
   request: LaunchRequest | undefined;
@@ -36,6 +38,7 @@ export function SessionPanel({ session, repo, request, live, preferences, active
   onLaunch: (mode: LaunchMode, threadId?: string | null) => void;
   onLaunchError: (message: string) => void;
   onComposer: () => void;
+  onSwitchBranch: (branch: string, checkout: string | null) => Promise<void>;
 }) {
   const [tab, setTab] = useState<Tab>('Terminal');
   const [branch, setBranch] = useState<string | null>(null);
@@ -103,7 +106,7 @@ export function SessionPanel({ session, repo, request, live, preferences, active
           }}><GripVertical /></span>
         <StatusDot state={status} />
         <strong title={session.name}>{session.name}</strong>
-        <span className="checkout-name" title={session.cwd}>{fileName(session.cwd) || repo.name}</span>
+        <span className="checkout-name" title={session.cwd}>{repo.name}</span>
       </div>
       <div className="session-actions">
         <span className={'state-label label-' + status} title={live?.message || processLabel}>{processLabel}</span>
@@ -114,7 +117,7 @@ export function SessionPanel({ session, repo, request, live, preferences, active
     </header>
     <div className="session-strip">
       <div className="session-tabs" role="tablist" aria-label={session.name + ' views'}>
-        {tabs.map(({ title, Icon }, index) => <button key={title} role="tab" aria-selected={tab === title} title={title}
+        {tabs.map(({ title, Icon }, index) => <button key={title} role="tab" aria-selected={tab === title} title={title} aria-label={title}
           id={id + '-tab-' + index} aria-controls={id + '-view-' + index} tabIndex={tab === title ? 0 : -1}
           ref={(button) => { tabButtons.current[index] = button; }}
           onKeyDown={(event) => {
@@ -162,7 +165,11 @@ export function SessionPanel({ session, repo, request, live, preferences, active
         {tab === 'Explorer' && <Explorer cwd={session.cwd} />}
       </div>
       <div className="session-view" id={id + '-view-2'} role="tabpanel" aria-labelledby={id + '-tab-2'} hidden={tab !== 'Source Control'}>
-        {tab === 'Source Control' && <SourceControl cwd={session.cwd} />}
+        {tab === 'Source Control' && <SourceControl key={session.cwd} cwd={session.cwd} />}
+      </div>
+      <div className="session-view" id={id + '-view-3'} role="tabpanel" aria-labelledby={id + '-tab-3'} hidden={tab !== 'Branches'}>
+        <Branches key={session.cwd} session={session} onSwitch={onSwitchBranch} visible={tab === 'Branches' && visible}
+          agentBusy={request?.mode === 'codex' && !isStopped && ['working', 'needsApproval', 'needsInput'].includes(status)} />
       </div>
     </div>
   </article>;
