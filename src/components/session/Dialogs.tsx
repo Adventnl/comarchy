@@ -1,10 +1,11 @@
+import { usePreferencesForm } from '../../hooks/usePreferencesForm';
+import { useWorktreeForm } from '../../hooks/useWorktreeForm';
+import { useHistory } from '../../hooks/useHistory';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { invoke } from '@tauri-apps/api/core';
-import { open, save } from '@tauri-apps/plugin-dialog';
 import { Clock3, FolderOpen, GitBranch, GitFork, History, Play, Search, X } from 'lucide-react';
-import type { HistoryThread, Preferences, Repository, RepositorySettings, Session, Worktree } from './model';
-import { fileName } from './model';
+import type { HistoryThread, Preferences, Repository, RepositorySettings, Session, Worktree } from '../../shared/types/workspace';
+import { fileName } from '../../shared/utils/files';
 
 export function Dialog({ title, onClose, children, wide = false }: {
   title: string;
@@ -13,7 +14,15 @@ export function Dialog({ title, onClose, children, wide = false }: {
   wide?: boolean;
 }) {
   const target = useRef<HTMLDialogElement>(null);
-  useEffect(() => { target.current?.showModal(); }, []);
+  useEffect(() => {
+    const dialog = target.current;
+    const previous = document.activeElement;
+    dialog?.showModal();
+    return () => {
+      dialog?.close();
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+    };
+  }, []);
   return <dialog ref={target} className={'dialog' + (wide ? ' dialog-wide' : '')} aria-label={title}
     onCancel={(event) => { event.preventDefault(); onClose(); }}>
     <header className="dialog-header"><h2>{title}</h2><button className="icon-button" aria-label="Close dialog" onClick={onClose}><X /></button></header>
@@ -44,16 +53,13 @@ const notificationOptions = [
 export function PreferencesDialog({ value, onClose, onSave }: {
   value: Preferences; onClose: () => void; onSave: (value: Preferences) => void;
 }) {
-  const [settings, set] = useState(value);
-  const change = <Key extends keyof Preferences>(key: Key, data: Preferences[Key]) => set((current) => ({ ...current, [key]: data }));
+  const { settings, change, chooseExecutable, error } = usePreferencesForm(value);
   return <Dialog title="Settings" onClose={onClose}>
     <form className="edit-form" onSubmit={(event) => { event.preventDefault(); onSave(settings); }}>
       <fieldset><legend>Codex</legend>
         <label>Executable path<div className="joined-input">
           <input autoCapitalize="none" autoCorrect="off" spellCheck={false} value={settings.codexPath} placeholder="Auto-detect" onChange={(event) => change('codexPath', event.target.value)} />
-          <button type="button" className="icon-button" aria-label="Choose executable" onClick={() => {
-            void open({ title: 'Choose the Codex executable' }).then((path) => { if (typeof path === 'string') change('codexPath', path); });
-          }}><FolderOpen /></button>
+          <button type="button" className="icon-button" aria-label="Choose executable" onClick={() => void chooseExecutable()}><FolderOpen /></button>
         </div></label>
         <label className="check"><input type="checkbox" checked={settings.structured} onChange={(event) => change('structured', event.target.checked)} /> Structured session status and composer</label>
       </fieldset>
@@ -66,6 +72,7 @@ export function PreferencesDialog({ value, onClose, onSave }: {
       <fieldset><legend>Notifications</legend><div className="check-grid">{notificationOptions.map(([key, label]) =>
         <label key={key} className="check"><input type="checkbox" checked={settings[key]} onChange={(event) => change(key, event.target.checked)} /> {label}</label>)}</div>
       </fieldset>
+      {error && <p className="error-text" role="alert">{error}</p>}
       <footer><button type="button" onClick={onClose}>Cancel</button><button className="primary">Save</button></footer>
     </form>
   </Dialog>;
@@ -107,50 +114,15 @@ export function RepositoryDialog({ repo, onClose, onSave }: {
   </Dialog>;
 }
 
-interface HistoryPage { data: HistoryThread[]; nextCursor: string | null }
-
 export function HistoryDialog({ repo, cwds, onClose, onNew, onOpen }: {
   repo: Repository; cwds: string[]; onClose: () => void;
   onNew: () => void; onOpen: (thread: HistoryThread, fork: boolean) => void;
 }) {
-  const [query, setQuery] = useState('');
-  const [page, setPage] = useState<HistoryPage>({ data: [], nextCursor: null });
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [detail, setDetail] = useState<HistoryThread | null>(null);
-  const [detailError, setDetailError] = useState('');
-  const sequence = useRef(0);
-  const paths = cwds.join('\0');
-  const load = (cursor: string | null, visit: number) => {
-    setLoading(true);
-    setError('');
-    return invoke<HistoryPage>('codex_history', { cwds: paths.split('\0'), search: query.trim() || null, cursor })
-      .then((next) => {
-        if (visit !== sequence.current) return;
-        setPage((previous) => ({ data: cursor ? [...previous.data, ...next.data] : next.data, nextCursor: next.nextCursor }));
-      }).catch((reason) => {
-        if (visit === sequence.current) setError(String(reason));
-      }).finally(() => { if (visit === sequence.current) setLoading(false); });
-  };
-  useEffect(() => {
-    const visit = ++sequence.current;
-    setPage({ data: [], nextCursor: null });
-    setLoading(true);
-    const timer = window.setTimeout(() => { void load(null, visit); }, 175);
-    return () => { window.clearTimeout(timer); sequence.current++; };
-  }, [paths, query]);
-
-  const inspect = (thread: HistoryThread) => {
-    setDetail(thread);
-    setDetailError('');
-    void invoke<HistoryThread>('codex_inspect', { threadId: thread.id })
-      .then((next) => setDetail((current) => current?.id === thread.id ? next : current))
-      .catch((reason) => setDetailError(String(reason)));
-  };
+  const { query, changeQuery, page, loading, error, detail, detailError, loadMore, inspect } = useHistory(cwds);
 
   return <Dialog title={repo.name + ' history'} onClose={onClose} wide>
     <div className="history-toolbar"><label className="search-box"><Search /><input autoFocus placeholder="Search conversations" value={query}
-      onChange={(event) => { setDetail(null); setQuery(event.target.value); }} /></label>
+      aria-label="Search conversations" onChange={(event) => changeQuery(event.target.value)} /></label>
       <button className="text-button" onClick={onNew}><Play /> New conversation</button></div>
     <div className="history-list">
       {page.data.map((thread) => <div className={'history-row' + (detail?.id === thread.id ? ' current' : '')} key={thread.id}>
@@ -165,7 +137,7 @@ export function HistoryDialog({ repo, cwds, onClose, onNew, onOpen }: {
       {loading && <p className="list-note">Loading conversations…</p>}
       {!loading && !page.data.length && !error && <p className="list-note">No conversations found.</p>}
       {error && <p className="error-text" role="alert">{error}</p>}
-      {page.nextCursor && <button onClick={() => void load(page.nextCursor, sequence.current)} disabled={loading}>Load more</button>}
+      {page.nextCursor && <button onClick={loadMore} disabled={loading}>Load more</button>}
     </div>
     {detail && <div className="thread-detail"><div className="detail-path"><FolderOpen />{detail.cwd}<Clock3 />{new Date(detail.updatedAt * 1000).toLocaleString()}</div>
       <p>{detail.preview}</p>{detailError && <p className="error-text">{detailError}</p>}
@@ -177,27 +149,12 @@ export function HistoryDialog({ repo, cwds, onClose, onNew, onOpen }: {
 export function WorktreeDialog({ repo, onClose, onCreated }: {
   repo: Repository; onClose: () => void; onCreated: (path: string) => void;
 }) {
-  const [branch, setBranch] = useState('');
-  const [path, setPath] = useState('');
-  const [base, setBase] = useState('');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const { branch, setBranch, path, setPath, base, setBase, error, busy, create, choosePath } = useWorktreeForm(repo.path, onCreated);
   return <Dialog title="Create worktree" onClose={onClose}>
-    <form className="edit-form" onSubmit={(event) => {
-      event.preventDefault();
-      if (busy) return;
-      setBusy(true);
-      setError('');
-      const target = path.trim();
-      void invoke('checkout_worktree_create', { cwd: repo.path, path: target, branch: branch.trim(), base: base.trim() || null })
-        .then(() => onCreated(target)).catch((reason) => setError(String(reason))).finally(() => setBusy(false));
-    }}>
+    <form className="edit-form" onSubmit={(event) => { event.preventDefault(); void create(); }}>
       <label>Branch<input autoFocus autoCapitalize="none" autoCorrect="off" spellCheck={false} value={branch} onChange={(event) => setBranch(event.target.value)} required /></label>
       <label>Worktree path<div className="joined-input"><input autoCapitalize="none" autoCorrect="off" spellCheck={false} value={path} onChange={(event) => setPath(event.target.value)} required />
-        <button className="icon-button" type="button" title="Choose worktree path" aria-label="Choose worktree path" onClick={() => {
-          void save({ title: 'Choose a new worktree path', defaultPath: repo.path + '-' + (branch.replace(/[^a-zA-Z0-9_-]/g, '-') || 'worktree') })
-            .then((chosen) => { if (chosen) setPath(chosen); });
-        }}><FolderOpen /></button></div></label>
+        <button className="icon-button" type="button" title="Choose worktree path" aria-label="Choose worktree path" onClick={() => void choosePath()}><FolderOpen /></button></div></label>
       <label>Start from<input autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="HEAD" value={base} onChange={(event) => setBase(event.target.value)} /></label>
       {error && <p className="error-text" role="alert">{error}</p>}
       <footer><button type="button" onClick={onClose}>Cancel</button><button className="primary" disabled={busy}>{busy ? 'Creating…' : 'Create'}</button></footer>

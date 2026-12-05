@@ -1,48 +1,24 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
-import { Channel } from '@tauri-apps/api/core';
-import { readText, writeText } from '@tauri-apps/plugin-clipboard-manager';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal as Xterm } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 
-export type MultilineKey = 'native' | 'shift' | 'option';
+import type { Preferences } from '../../shared/types/workspace';
+import { terminalTheme } from '../../shared/styles/terminalTheme';
 
 interface TerminalProps {
-  connect(rows: number, cols: number, onData: Channel<ArrayBuffer>): Promise<void>;
+  clipboard: { read: () => Promise<string>; write: (text: string) => Promise<void> };
+  connect(rows: number, cols: number, onData: (data: ArrayBuffer) => void): Promise<void>;
   write(data: string): Promise<void>;
   resize(rows: number, cols: number): Promise<void>;
   onError?(error: string): void;
   visible: boolean;
   focusRequest?: number;
   optionIsMeta?: boolean;
-  multilineKey?: MultilineKey;
+  multilineKey?: Preferences['multilineKey'];
 }
 
 const isMac = /Mac/.test(navigator.platform);
-const theme = {
-  background: '#141619',
-  foreground: '#dbdee3',
-  cursor: '#d2d7de',
-  cursorAccent: '#141619',
-  selectionBackground: '#364453',
-  black: '#17191c',
-  red: '#df7a7d',
-  green: '#8ab887',
-  yellow: '#c9aa70',
-  blue: '#84a8d4',
-  magenta: '#ae92c4',
-  cyan: '#87b8be',
-  white: '#c8cdd5',
-  brightBlack: '#767e88',
-  brightRed: '#f39698',
-  brightGreen: '#a1caa0',
-  brightYellow: '#e1c08a',
-  brightBlue: '#a0bce0',
-  brightMagenta: '#c5add7',
-  brightCyan: '#a0ccd0',
-  brightWhite: '#f0f2f4',
-};
-
 export function Terminal(props: TerminalProps) {
   const host = useRef<HTMLDivElement>(null);
   const terminal = useRef<Xterm | null>(null);
@@ -64,12 +40,12 @@ export function Terminal(props: TerminalProps) {
       allowTransparency: false,
       cursorBlink: false,
       cursorStyle: 'block',
-      fontFamily: 'SFMono-Regular, Menlo, Consolas, monospace',
+      fontFamily: getComputedStyle(element).getPropertyValue('--mono').trim(),
       fontSize: 12,
       lineHeight: 1.22,
       macOptionIsMeta: current.current.optionIsMeta ?? false,
       scrollback: 6000,
-      theme,
+      theme: terminalTheme,
     });
     const fit = new FitAddon();
     xterm.loadAddon(fit);
@@ -115,12 +91,12 @@ export function Terminal(props: TerminalProps) {
     lastRows = xterm.rows;
     lastCols = xterm.cols;
 
-    const channel = new Channel<ArrayBuffer>((bytes) => {
+    const receive = (bytes: ArrayBuffer) => {
       if (!disposed) xterm.write(new Uint8Array(bytes));
-    });
+    };
     const started = Promise.resolve().then(async () => {
       if (disposed) return;
-      await current.current.connect(lastRows, lastCols, channel);
+      await current.current.connect(lastRows, lastCols, receive);
       if (!disposed) {
         connected = true;
         queueFit();
@@ -153,13 +129,13 @@ export function Terminal(props: TerminalProps) {
 
       if (clipboard && key === 'c' && xterm.hasSelection()) {
         event.preventDefault();
-        void writeText(xterm.getSelection()).catch(report);
+        void current.current.clipboard.write(xterm.getSelection()).catch(report);
         return false;
       }
       if (clipboard && key === 'v') {
         event.preventDefault();
         write(async () => {
-          const text = await readText();
+          const text = await current.current.clipboard.read();
           if (disposed || !text) return '';
           // Reserve this position in the input stream before reading the clipboard.
           pasteData = '';

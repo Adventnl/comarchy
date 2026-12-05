@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import "./Composer.css";
+import "../../shared/styles/composer.css";
 
 interface ComposerProps {
   sessionName: string;

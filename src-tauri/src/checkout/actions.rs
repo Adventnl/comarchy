@@ -1,6 +1,6 @@
 use super::{
     git::{branch_name, git, index_lock, read_git, revision, root_for, GitOutput, MAX_GIT_OUTPUT},
-    paths::{if_confirmed, relative},
+    paths::{if_confirmed, inside, relative},
     CheckoutState,
 };
 use crate::platform::background;
@@ -259,12 +259,22 @@ fn diff(
     staged: bool,
     untracked: bool,
 ) -> Result<GitReply, String> {
-    relative(path, false)?;
+    let file = relative(path, false)?;
     if let Some(previous) = old_path {
         relative(previous, false)?;
     }
     let mut args = vec!["diff", "--no-color", "--no-ext-diff", "--no-textconv"];
     if untracked {
+        let parent = inside(
+            root,
+            file.parent().ok_or("Choose a file inside the checkout.")?,
+        )?;
+        let metadata =
+            fs::symlink_metadata(parent.join(file.file_name().ok_or("Choose a file to compare.")?))
+                .map_err(|error| error.to_string())?;
+        if !metadata.is_file() && !metadata.file_type().is_symlink() {
+            return Err("Choose a file to compare.".into());
+        }
         let empty = if cfg!(windows) { "NUL" } else { "/dev/null" };
         args.extend(["--no-index", "--", empty, path]);
         return read(root, &args, &[0, 1]);

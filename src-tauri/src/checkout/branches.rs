@@ -201,7 +201,7 @@ pub async fn checkout_switch_branch(
             return Ok(tree.path);
         }
         let _mutation = state.mutate(&root, Some(&root), true)?;
-        if !super::status::get_status(&root)?.changes.is_empty() {
+        if !super::status::get_status(&root)?.is_clean() {
             return Err("Commit or stash your changes before switching branches.".into());
         }
         let local = format!("{LOCAL}{branch}");

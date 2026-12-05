@@ -26,6 +26,14 @@ pub struct CheckoutStatus {
     pub(super) unborn: bool,
     pub(super) changes: Vec<Change>,
     truncated: bool,
+    #[serde(skip)]
+    has_changes: bool,
+}
+
+impl CheckoutStatus {
+    pub(super) fn is_clean(&self) -> bool {
+        !self.has_changes && !self.truncated
+    }
 }
 
 fn parse_status(output: GitOutput) -> CheckoutStatus {
@@ -40,7 +48,13 @@ fn parse_status(output: GitOutput) -> CheckoutStatus {
     while let Some(record) = records.next() {
         let kind = record.first().copied().unwrap_or_default();
         let previous_path = (kind == b'2').then(|| records.next()).flatten();
-        let Ok(text) = std::str::from_utf8(record) else {
+        let change = matches!(kind, b'1' | b'2' | b'u' | b'?');
+        status.has_changes |= change;
+        let (Ok(text), Ok(previous_path)) = (
+            std::str::from_utf8(record),
+            previous_path.map(std::str::from_utf8).transpose(),
+        ) else {
+            status.truncated |= change;
             continue;
         };
         if let Some(head) = text.strip_prefix("# branch.head ") {
@@ -76,9 +90,7 @@ fn parse_status(output: GitOutput) -> CheckoutStatus {
             let mut codes = codes.chars().map(|code| (code != '.').then_some(code));
             status.changes.push(Change {
                 path: path.into(),
-                old_path: previous_path
-                    .and_then(|path| std::str::from_utf8(path).ok())
-                    .map(str::to_owned),
+                old_path: previous_path.map(str::to_owned),
                 staged: codes.next().flatten(),
                 unstaged: codes.next().flatten(),
                 conflict: kind == b'u',
@@ -109,4 +121,21 @@ pub(super) fn get_status(root: &Path) -> Result<CheckoutStatus, String> {
 #[tauri::command]
 pub async fn checkout_status(cwd: String) -> Result<CheckoutStatus, String> {
     background(move || get_status(&root_for(Path::new(&cwd))?)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn undisplayable_paths_prevent_a_clean_status() {
+        let (_temp, root) = crate::checkout::tests::fixture();
+        let mut output = read_git(&root, &["status", "--porcelain=v2", "-z"]).unwrap();
+        assert!(output.bytes.is_empty());
+        output.bytes.extend_from_slice(b"? local-\xff.txt\0");
+        let status = parse_status(output);
+        assert!(status.changes.is_empty());
+        assert!(status.truncated);
+        assert!(!status.is_clean());
+    }
 }

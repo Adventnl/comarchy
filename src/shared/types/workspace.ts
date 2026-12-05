@@ -80,7 +80,7 @@ export interface Worktree {
   branch: string | null;
   dirty: boolean | null;
   bare: boolean;
-  locked: string | boolean | null;
+  locked: boolean;
 }
 
 export interface HistoryThread {
@@ -90,27 +90,4 @@ export interface HistoryThread {
   preview: string;
   createdAt: number;
   updatedAt: number;
-}
-
-export const blankSettings: RepositorySettings = {
-  setupProgram: '',
-  setupArgs: [],
-  environment: {},
-  envFiles: [],
-  port: null,
-};
-
-export const statusLabel: Record<SessionStatus, string> = {
-  idle: 'Idle',
-  working: 'Working',
-  needsApproval: 'Needs approval',
-  needsInput: 'Needs input',
-  finished: 'Turn finished',
-  error: 'Error',
-  disconnected: 'Disconnected',
-  unknown: 'Unknown',
-};
-
-export function fileName(path: string) {
-  return path.split(/[/\\]/).filter(Boolean).at(-1) ?? path;
 }

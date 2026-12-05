@@ -1,15 +1,15 @@
 .checkout-view {
-  --checkout-line: var(--line, #303237);
-  --checkout-muted: var(--muted, #92959d);
-  --checkout-hover: var(--hover, #27292e);
-  --checkout-font-mono: var(--mono, "SFMono-Regular", "SF Mono", Menlo, Consolas, monospace);
+  --checkout-line: var(--line);
+  --checkout-muted: var(--muted);
+  --checkout-hover: var(--hover);
+  --checkout-font-mono: var(--mono);
   display: flex;
   flex: 1;
   flex-direction: column;
   min-inline-size: 0;
   min-block-size: 0;
   block-size: 100%;
-  color: var(--text, #dedfe2);
+  color: var(--text);
   font-size: 12px;
   container-type: inline-size;
 }
@@ -42,7 +42,7 @@
   block-size: 23px;
   border: 1px solid var(--checkout-line);
   border-radius: 3px;
-  background: var(--input, #1c1e21);
+  background: var(--header);
   color: inherit;
   font: inherit;
   padding-inline: 5px;
@@ -58,7 +58,7 @@
 }
 
 .checkout-toolbar button[aria-pressed="true"] {
-  color: var(--text, #e4e8ec);
+  color: var(--text);
   background: var(--checkout-hover);
   border-color: #505968;
 }
@@ -379,4 +379,22 @@
   .branch-table th:not(:first-child), .branch-table td { width: 45px; padding-inline: 3px; }
   .branch-table th:last-child { width: 49px; }
   .branch-table th svg { display: none; }
+}
+
+@media (pointer: coarse) {
+  .checkout-view .checkout-toolbar input,
+  .checkout-view .checkout-toolbar select,
+  .checkout-toolbar button,
+  .checkout-detail-header button,
+  .checkout-file,
+  .branch-table button {
+    min-block-size: var(--touch-target);
+  }
+
+  .checkout-toolbar .icon-button,
+  .checkout-detail-header .icon-button,
+  .checkout-change > .icon-button {
+    min-inline-size: var(--touch-target);
+    min-block-size: var(--touch-target);
+  }
 }

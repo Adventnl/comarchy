@@ -129,7 +129,7 @@ impl Target<'_> {
                 "Finish the in-progress Git operation before opening a pull request.".into(),
             );
         }
-        if !status.changes.is_empty() {
+        if !status.is_clean() {
             write_git(root, &["add", "-A", "--", "."])?;
             if current_branch(root)?.as_deref() != Some(self.branch) {
                 return Err(
@@ -256,7 +256,7 @@ fn publish(
     };
     if current_branch(root)?.as_deref() != Some(branch)
         || revision(root, "HEAD")? != head
-        || !get_status(root)?.changes.is_empty()
+        || !get_status(root)?.is_clean()
     {
         return Err(
             "The checkout changed while preparing the PR. Review your changes and try again."

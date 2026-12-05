@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 
 export interface GridItem {
   id: string;
@@ -60,35 +60,66 @@ export function Grid({ items, layout, width, maximized, split, onSplit, onReorde
   for (const item of visible) groupSizes.set(item.group, (groupSizes.get(item.group) ?? 0) + 1);
   const outlines: Array<{ group: string; key: string; top: number; left: number; width: number; height: number }> = [];
 
-  function resize(event: ReactPointerEvent<HTMLDivElement>, key: string, values: number[], index: number, horizontal: boolean) {
-    const box = surface.current?.getBoundingClientRect();
-    if (!box) return;
-    event.preventDefault();
-    const target = event.currentTarget;
-    target.setPointerCapture(event.pointerId);
-    const start = horizontal ? event.clientX : event.clientY;
-    const extent = horizontal ? box.width : box.height;
-    const scale = values.reduce((sum, value) => sum + value, 0) / extent;
-    const first = values[index]!;
-    const second = values[index + 1]!;
-    const floor = Math.min((horizontal ? 180 : 108) * scale, (first + second) * .44);
-    let next = values;
-    const move = (movement: PointerEvent) => {
-      const delta = ((horizontal ? movement.clientX : movement.clientY) - start) * scale;
-      const size = Math.min(first + second - floor, Math.max(floor, first + delta));
-      next = values.map((value, slot) => slot === index ? size : slot === index + 1 ? first + second - size : value);
-      setDragged({ key, value: next });
+  function resizeDivider(key: string, values: number[], index: number, horizontal: boolean) {
+    const label = horizontal ? 'Resize columns' : 'Resize rows';
+    const total = values.reduce((sum, value) => sum + value, 0);
+    const value = Math.round(values.slice(0, index + 1).reduce((sum, weight) => sum + weight, 0) / total * 100);
+    const moveDivider = (pixels: number) => {
+      const extent = horizontal ? surface.current?.clientWidth : surface.current?.clientHeight;
+      if (!extent) return values;
+      const scale = total / extent;
+      const first = values[index]!;
+      const combined = first + values[index + 1]!;
+      const floor = Math.min((horizontal ? 180 : 108) * scale, combined * .44);
+      const size = Math.min(combined - floor, Math.max(floor, first + pixels * scale));
+      return values.map((weight, slot) => {
+        if (slot === index) return size;
+        if (slot === index + 1) return combined - size;
+        return weight;
+      });
     };
-    const end = (movement: PointerEvent) => {
-      target.removeEventListener('pointermove', move);
-      target.removeEventListener('pointerup', end);
-      target.removeEventListener('pointercancel', end);
-      setDragged(null);
-      if (movement.type === 'pointerup') onSplit(key, next);
+    return {
+      title: label,
+      role: 'separator',
+      tabIndex: 0,
+      'aria-label': label,
+      'aria-orientation': horizontal ? 'vertical' as const : 'horizontal' as const,
+      'aria-valuenow': value,
+      onKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) => {
+        const keys = horizontal ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown'];
+        const direction = keys.indexOf(event.key);
+        if (direction === -1 || event.repeat) return;
+        event.preventDefault();
+        onSplit(key, moveDivider(direction === 0 ? -24 : 24));
+      },
+      onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => {
+        if (!event.isPrimary || event.button !== 0) return;
+        event.preventDefault();
+        const target = event.currentTarget;
+        const pointer = event.pointerId;
+        target.setPointerCapture(pointer);
+        const start = horizontal ? event.clientX : event.clientY;
+        let next = values;
+        const move = (movement: PointerEvent) => {
+          if (movement.pointerId !== pointer) return;
+          next = moveDivider((horizontal ? movement.clientX : movement.clientY) - start);
+          setDragged({ key, value: next });
+        };
+        const end = (movement: PointerEvent) => {
+          if (movement.pointerId !== pointer) return;
+          target.removeEventListener('pointermove', move);
+          target.removeEventListener('pointerup', end);
+          target.removeEventListener('pointercancel', end);
+          target.removeEventListener('lostpointercapture', end);
+          setDragged(null);
+          if (movement.type === 'pointerup' && next !== values) onSplit(key, next);
+        };
+        target.addEventListener('pointermove', move);
+        target.addEventListener('pointerup', end);
+        target.addEventListener('pointercancel', end);
+        target.addEventListener('lostpointercapture', end);
+      },
     };
-    target.addEventListener('pointermove', move);
-    target.addEventListener('pointerup', end);
-    target.addEventListener('pointercancel', end);
   }
 
   const dividers = rows.flatMap((count, row) => {
@@ -119,15 +150,13 @@ export function Grid({ items, layout, width, maximized, split, onSplit, onReorde
       }
     });
     return columns.slice(1).map(([left], index) => (
-      <div className="divider divider-x" key={key + ':' + index} title="Resize columns" role="separator"
-        aria-orientation="vertical" style={{ top: top + '%', height: height + '%', left: left + '%' }}
-        onPointerDown={(event) => resize(event, key, values, index, true)} />
+      <div className="divider divider-x" key={key + ':' + index} style={{ top: top + '%', height: height + '%', left: left + '%' }}
+        {...resizeDivider(key, values, index, true)} />
     ));
   });
   rowPositions.slice(1).forEach(([top], index) => dividers.push(
-    <div className="divider divider-y" key={topKey + ':' + index} title="Resize rows" role="separator"
-      aria-orientation="horizontal" style={{ top: top + '%' }}
-      onPointerDown={(event) => resize(event, topKey, rowWeights, index, false)} />,
+    <div className="divider divider-y" key={topKey + ':' + index} style={{ top: top + '%' }}
+      {...resizeDivider(topKey, rowWeights, index, false)} />,
   ));
 
   const narrow = !maximized && visible.length > 1;

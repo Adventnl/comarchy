@@ -20,7 +20,7 @@ Build a local Mac application with `npm run tauri build`. Cargo places the app i
 - Use **Compose** or **⌘⇧Enter** for multiline instructions. Use the native terminal for structured questions and approvals. **Prompt editor** invokes Codex’s Ctrl+G binding for `$VISUAL` or `$EDITOR`. Configure native bindings with `/keymap`.
 - Open **Previous sessions** under a repository to search, resume, or fork. Closing the window hides it and keeps processes running. Quitting stops them. Reopening the app restores workspace organization and offers to resume saved conversations.
 - Allow Comarchy notifications when macOS asks. Choose which session changes notify you in Settings.
-- Repository settings accept a setup executable with one argument per line, literal environment entries, explicit checkout-relative environment files, and a `PORT` override. Use **Run setup** in a stopped panel to run the setup program in that checkout.
+- Repository settings accept a setup executable with one argument per line, literal environment entries, explicit checkout-relative environment files, and a `PORT` override. Keep secrets in a Git-ignored environment file. Use **Run setup** in a stopped panel to run the setup program in that checkout.
 - Source Control runs system Git. Pull is fast-forward only. Push is separate from commit. Operations that can change an active Codex checkout require stopping its terminal first.
 
 ## Codex compatibility
@@ -39,12 +39,14 @@ Windows requires separate runtime and packaging verification.
 
 Hold a checkout lease from terminal preparation through process exit. Git mutations acquire a repository guard and optionally reserve the checkout they change. Workspace writes use atomic replacement, and thread updates roll back in memory if persistence fails.
 
+## Frontend
+
+The workspace screen composes the sidebar, session grid, and dialogs. Hooks handle UI state and call services or typed connectors. Tauri commands, events, and native plugins enter through `src/connectors/`. The architecture check enforces import direction and rejects barrel re-exports.
+
 ## Verification
 
 ```sh
-npm run build
-cargo test --manifest-path src-tauri/Cargo.toml
-python3 scripts/verify-codex-protocol.py
+npm run validate
 ```
 
-The protocol smoke test requires Python 3.11+ and `websockets` 15+. It uses the installed CLI, a disposable Codex profile, and a local model fixture to verify routing, multiline input, steering, questions, approval interruption, history, resume, and fork.
+The gate checks frontend boundaries and types, tests workspace persistence, builds the frontend, runs Rust formatting, Clippy and tests, and exercises the installed Codex CLI. The protocol smoke test requires Python 3.11+ and `websockets` 15+. It uses a disposable Codex profile and a local model fixture.

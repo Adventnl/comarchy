@@ -3,8 +3,8 @@
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-size: 12px;
   font-weight: 400;
-  color: #e1e3e6;
-  background: #101113;
+  color: var(--text);
+  background: var(--base);
   --base: #101113;
   --sidebar: #17181a;
   --panel: #141619;
@@ -19,6 +19,7 @@
   --green: #6db489;
   --amber: #dbad6d;
   --red: #e08285;
+  --touch-target: 44px;
   --mono: SFMono-Regular, Menlo, Consolas, monospace;
 }
 
@@ -127,6 +128,7 @@ button.layout-select[aria-expanded='true'] { border-color: #36393d; background: 
 .layout-options { position: absolute; top: calc(100% + 3px); right: 0; z-index: 3; display: grid; gap: 2px; padding: 3px; background: var(--surface); border: 1px solid var(--line); border-radius: 5px; }
 .layout-options button { justify-content: flex-start; border-color: transparent; font-variant-numeric: tabular-nums; }
 .layout-options button[aria-pressed='true'] { background: #303946; color: #e7eef8; }
+.workspace-error span { min-width: 0; overflow-wrap: anywhere; }
 .workspace-error { display: flex; justify-content: space-between; align-items: center; gap: 6px; color: #f0b0b1; background: #2b1e21; border: 1px solid #4e3337; border-radius: 4px; padding: 2px 6px 2px 9px; }
 .workspace-empty { display: grid; place-items: center; flex: 1; min-height: 0; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
 .workspace-empty > div { display: grid; justify-items: center; gap: 12px; padding: 16px; }
@@ -152,7 +154,19 @@ button.layout-select[aria-expanded='true'] { border-color: #36393d; background: 
 .session-title strong { min-width: 22px; font-weight: 600; }
 .checkout-name { color: var(--faint); font-family: var(--mono); font-size: 10px; flex-shrink: 2; }
 .checkout-name::before { content: '/'; color: #656b74; margin-right: 5px; }
-.drag-handle { flex: 0 0 16px; align-self: stretch; display: grid; place-items: center; cursor: grab; color: #777d85; }
+.session-reorder { position: relative; flex: none; align-self: stretch; display: flex; }
+button.drag-handle { cursor: grab; padding: 0 2px; border: 0; background: transparent; color: var(--muted); }
+.session-reorder-options {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline-start: 0;
+  z-index: 1;
+  display: grid;
+  padding: 3px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
 .drag-handle:active { cursor: grabbing; }
 .drag-handle svg { width: 11px; height: 14px; }
 .status-dot { width: 6px; height: 6px; flex: 0 0 6px; background: #767c86; border-radius: 50%; }
@@ -230,4 +244,30 @@ button.history-summary { flex: 1; min-width: 0; justify-content: flex-start; tex
   .session-tabs button { padding-inline: 7px; }
   .session-tabs button > span { display: none; }
   .session-tabs svg { display: block; }
+}
+
+@media (max-width: 600px) {
+  .app-shell { flex-direction: column; }
+  .sidebar { flex: 0 1 36%; }
+  .workspace { height: auto; min-height: 0; }
+  .history-toolbar { flex-wrap: wrap; }
+  .detail-path { flex-wrap: wrap; }
+}
+
+@media (pointer: coarse) {
+  button, select { min-inline-size: var(--touch-target); }
+  button, select, input:not([type='checkbox']), .edit-form label.check { min-block-size: var(--touch-target); }
+  button.icon-button, .repo-row .row-action, .session-actions .icon-button {
+    min-inline-size: var(--touch-target);
+    min-block-size: var(--touch-target);
+  }
+  .sidebar-heading, .workspace-toolbar, .session-header, .session-strip { min-block-size: var(--touch-target); }
+  .session-tabs button, button.drag-handle { min-inline-size: var(--touch-target); }
+  .terminal-footer button, .sidebar-footer button { min-block-size: var(--touch-target); }
+  .divider-x { width: var(--touch-target); translate: calc((6px - var(--touch-target)) / 2) 0; }
+  .divider-y { height: var(--touch-target); translate: 0 calc((6px - var(--touch-target)) / 2); }
+}
+
+@media (pointer: coarse) and (max-width: 600px) {
+  .layout-select span { display: none; }
 }

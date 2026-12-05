@@ -332,3 +332,20 @@ fn explorer_filters_ignored_directories_across_batches() {
         .collect();
     assert_eq!(paths, expected);
 }
+
+#[test]
+fn untracked_diff_is_limited_to_files() {
+    let (_temp, root) = fixture();
+    fs::create_dir(root.join("directory")).unwrap();
+    let result = perform_git(
+        &CheckoutState::default(),
+        &root,
+        GitAction::Diff {
+            path: "directory".into(),
+            old_path: None,
+            staged: false,
+            untracked: true,
+        },
+    );
+    assert_eq!(result.err().as_deref(), Some("Choose a file to compare."));
+}
