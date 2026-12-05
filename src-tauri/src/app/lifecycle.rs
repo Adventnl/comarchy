@@ -1,4 +1,4 @@
-use super::session_events::Running;
+use super::{power::Shutdown, session_events::Running};
 use crate::{
     checkout::watch::CheckoutWatches, codex::CodexManager, pty::PtyManager,
     workspace::WorkspaceStore,
@@ -77,7 +77,7 @@ fn request_exit(app: &AppHandle, title: &'static str, action: &'static str) {
     {
         return;
     }
-    if !has_active_prompt(&running) {
+    if app.state::<Shutdown>().requested() || !has_active_prompt(&running) {
         running.quit.store(true, Ordering::Release);
         app.exit(0);
         return;
@@ -144,7 +144,10 @@ pub(super) fn on_run_event(app: &AppHandle, event: RunEvent) {
         RunEvent::Reopen { .. } => show_main(app),
         RunEvent::ExitRequested { api, .. } => {
             let running = app.state::<Running>();
-            if !running.quit.load(Ordering::Acquire) && has_active_prompt(&running) {
+            if !running.quit.load(Ordering::Acquire)
+                && !app.state::<Shutdown>().requested()
+                && has_active_prompt(&running)
+            {
                 api.prevent_exit();
                 request_quit(app);
             }

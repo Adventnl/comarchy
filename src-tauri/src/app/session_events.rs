@@ -5,7 +5,10 @@ use crate::{
 use serde::Serialize;
 use std::{
     collections::HashMap,
-    sync::{atomic::AtomicBool, Mutex},
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Mutex, RwLock,
+    },
 };
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
@@ -13,6 +16,8 @@ use tauri_plugin_notification::NotificationExt;
 #[derive(Default)]
 pub(super) struct Running {
     pub(super) operations: Mutex<()>,
+    pub(super) input: RwLock<()>,
+    pub(super) activity: AtomicU64,
     pub(super) sessions: Mutex<HashMap<String, RunningSession>>,
     pub(super) confirming_quit: AtomicBool,
     pub(super) quit: AtomicBool,
@@ -28,7 +33,17 @@ impl Running {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[derive(Clone, Copy)]
+pub(super) enum Job {
+    Codex,
+    Shell,
+    Setup,
+}
+
 pub(super) struct RunningSession {
+    #[cfg(target_os = "macos")]
+    pub(super) job: Job,
     pub(super) token: String,
     pub(super) state: LiveState,
     pub(super) closing: bool,
@@ -62,6 +77,9 @@ pub(super) fn publish(app: &AppHandle, id: &str, token: &str, state: LiveState, 
     }
     let changed = session.state.status != state.status || session.state.turn_id != state.turn_id;
     let status = state.status;
+    if changed || !running {
+        manager.activity.fetch_add(1, Ordering::Relaxed);
+    }
     session.state = state.clone();
     let _ = app.emit(
         "session-state",

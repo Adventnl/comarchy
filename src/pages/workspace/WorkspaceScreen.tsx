@@ -8,9 +8,11 @@ import type { HistoryThread } from '../../shared/types/workspace';
 import { statusLabel } from '../../shared/utils/workspace';
 import { fileName } from '../../shared/utils/files';
 import { useWorkspace } from '../../hooks/useWorkspace';
+import { useShutdown } from '../../hooks/useShutdown';
 
 export function WorkspaceScreen() {
   const { config, folderOperation, cloneRepository, focusSession, focusTerminal, setMaximized, maximized, composing, launches, states, trees, overlay, setOverlay, repoMenu, setRepoMenu, error, setError, width, workspaceSurface, workspace, groups, visible, recent, selected, selectedRepo, update, refreshTrees, openOverlay, openFolder, editRepo, launch, addSession, closeSession, removeWorktree, switchBranch, moveSession, toggleComposer, terminalFocus, finishLaunch, reorderSession } = useWorkspace();
+  const shutdown = useShutdown(hasNativeTitlebarOverlay, setError);
   const shellClass = 'app-shell' + (hasNativeTitlebarOverlay ? ' native-titlebar-overlay' : '');
   if (!config) return <div className={shellClass}>
     <header className="window-toolbar" data-tauri-drag-region="true" />
@@ -42,6 +44,7 @@ export function WorkspaceScreen() {
     <WorkspaceToolbar sidebarHidden={config.sidebarHidden} folders={folders}
       layout={config.layout} gridSize={visible.length ? (maximized ? '1 × 1' : layoutText) : undefined}
       historyRepo={selectedRepo}
+      shutdown={shutdown.status} shutdownPending={shutdown.pending} onToggleShutdown={() => { void shutdown.toggle(); }}
       onToggleSidebar={() => { void update((previous) => ({ ...previous, sidebarHidden: !previous.sidebarHidden })); }}
       onHistory={() => { if (selectedRepo) openOverlay('history', selectedRepo); }}
       onLayout={(layout) => {

@@ -7,7 +7,7 @@ use crate::{
     platform::{background, launch_env::installed_codex},
     workspace::{Config, WorkspaceStore},
 };
-use std::{collections::HashSet, path::Path};
+use std::{collections::HashSet, path::Path, sync::atomic::Ordering};
 use tauri::{AppHandle, Manager, State};
 
 #[tauri::command]
@@ -28,6 +28,10 @@ pub(super) async fn codex_send(
     expected_thread_id: String,
 ) -> Result<(), String> {
     background(move || {
+        let running = app.state::<super::session_events::Running>();
+        let _input = running.input.read().unwrap();
+        super::power::allow_work(&app)?;
+        running.activity.fetch_add(1, Ordering::Relaxed);
         app.state::<CodexManager>()
             .send(&id, &text, &expected_thread_id)
     })

@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+use super::session_events::Job;
 use super::session_events::{publish, terminal_exit, Running, RunningSession};
 use crate::{
     checkout::{self, CheckoutLease, CheckoutState},
@@ -88,7 +90,9 @@ fn launch_terminal(
         .lock()
         .map_err(|error| error.to_string())?;
     let ptys = app.state::<PtyManager>();
+    super::power::allow_work(app)?;
     check_launch(&running, &ptys, &request)?;
+    running.activity.fetch_add(1, Ordering::Relaxed);
     let (mut launch, lease, preferences) = prepare_launch(app, &request)?;
     let TerminalRequest {
         id,
@@ -106,6 +110,12 @@ fn launch_terminal(
             RunningSession {
                 token: token.clone(),
                 state: LiveState::default(),
+                #[cfg(target_os = "macos")]
+                job: match mode {
+                    Mode::Codex => Job::Codex,
+                    Mode::Shell => Job::Shell,
+                    Mode::Setup => Job::Setup,
+                },
                 closing: false,
             },
         );

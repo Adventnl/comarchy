@@ -99,3 +99,9 @@ export interface HistoryThread {
   createdAt: number;
   updatedAt: number;
 }
+
+export type ShutdownStatus =
+  | { phase: 'off' | 'preparing' | 'blocked' | 'requested' }
+  | { phase: 'waiting'; active: number }
+  | { phase: 'countdown'; seconds: number }
+  | { phase: 'failed'; message: string };

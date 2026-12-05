@@ -1,6 +1,7 @@
 use super::{
     protocol::{connect, connect_rpc, json_message, rpc, CONNECT_TIMEOUT},
     thread_state::ThreadState,
+    unattended::guide,
     Observe, Status,
 };
 use futures_util::{SinkExt, StreamExt};
@@ -8,7 +9,10 @@ use serde_json::{json, Value};
 use std::{
     collections::HashSet,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     time::Duration,
 };
 use tauri::async_runtime::JoinHandle;
@@ -34,6 +38,7 @@ pub(super) struct Route {
     pub(super) model: Mutex<ThreadState>,
     pub(super) sending: Mutex<()>,
     pub(super) emit: Observe,
+    pub(super) unattended: Arc<AtomicBool>,
 }
 
 impl Route {
@@ -91,8 +96,16 @@ pub(super) async fn run_relay(listener: UnixListener, route: Arc<Route>) -> Resu
                 let Some(message) = incoming else { return Ok(()) };
                 let message = message.map_err(|error| error.to_string())?;
                 if message.is_close() { return Ok(()) }
-                if let Some(value) = json_message(&message).filter(is_attachment) {
-                    attachments.insert(value["id"].to_string());
+                let mut message = message;
+                if let Some(mut value) = json_message(&message) {
+                    if is_attachment(&value) {
+                        attachments.insert(value["id"].to_string());
+                    } else if value["method"] == "turn/start"
+                        && route.unattended.load(Ordering::Acquire)
+                        && guide(&mut value["params"]["input"])
+                    {
+                        message = tokio_tungstenite::tungstenite::Message::text(value.to_string());
+                    }
                 }
                 if message.is_text() || message.is_binary() {
                     server.send(message).await.map_err(|error| error.to_string())?;

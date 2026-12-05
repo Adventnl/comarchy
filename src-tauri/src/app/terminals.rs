@@ -1,5 +1,6 @@
 use super::session_events::Running;
 use crate::{codex::CodexManager, platform::background, pty::PtyManager};
+use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Manager};
 
 #[tauri::command]
@@ -8,7 +9,15 @@ pub(super) async fn write_terminal(
     token: String,
     data: String,
 ) -> Result<(), String> {
-    background(move || app.state::<PtyManager>().write(&token, &data)).await
+    background(move || {
+        let running = app.state::<Running>();
+        let _input = running.input.read().unwrap();
+        super::power::allow_work(&app)?;
+        app.state::<PtyManager>().write(&token, &data)?;
+        running.activity.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -39,6 +48,7 @@ pub(super) async fn stop_terminal(
                 return Ok(false);
             }
             session.closing = true;
+            running.activity.fetch_add(1, Ordering::Relaxed);
             session.token.clone()
         };
         app.state::<CodexManager>().close(&id);

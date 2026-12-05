@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FocusEvent, KeyboardEvent } from 'react';
-import { Check, ChevronDown, FolderOpen, History, LayoutGrid, PanelLeft, Plus, Settings } from 'lucide-react';
-import type { Config, Repository } from '../../shared/types/workspace';
+import { Check, ChevronDown, FolderOpen, History, LayoutGrid, Moon, PanelLeft, Plus, Settings } from 'lucide-react';
+import type { Config, Repository, ShutdownStatus } from '../../shared/types/workspace';
 import { FolderActions, type FolderActionsProps } from './FolderActions';
 
 export const hasNativeTitlebarOverlay = /Mac/.test(navigator.platform);
@@ -19,11 +19,15 @@ interface WorkspaceToolbarProps {
   onLayout: (layout: Config['layout']) => void;
   onNewSession: (() => void) | undefined;
   onSettings: () => void;
+  shutdown: ShutdownStatus | undefined;
+  shutdownPending: boolean;
+  onToggleShutdown: () => void;
 }
 
 export function WorkspaceToolbar({
   sidebarHidden, folders, layout, gridSize, historyRepo,
   onToggleSidebar, onHistory, onLayout, onNewSession, onSettings,
+  shutdown, shutdownPending, onToggleShutdown,
 }: WorkspaceToolbarProps) {
   const [picker, setPicker] = useState<Picker | null>(null);
   const foldersTrigger = useRef<HTMLButtonElement>(null);
@@ -64,6 +68,12 @@ export function WorkspaceToolbar({
   }
 
   const sidebarLabel = sidebarHidden ? 'Show sidebar' : 'Hide sidebar';
+  const shutdownArmed = shutdown && shutdown.phase !== 'off' && shutdown.phase !== 'failed';
+  const shutdownDetail = shutdown?.phase === 'preparing' ? 'Permission…'
+    : shutdown?.phase === 'waiting' ? shutdown.active ? `${shutdown.active} running` : 'Checking terminals…'
+    : shutdown?.phase === 'blocked' ? 'Status unknown'
+    : shutdown?.phase === 'countdown' ? `${shutdown.seconds}s`
+    : '';
   const historyLabel = historyRepo ? 'Previous sessions in ' + historyRepo.name : 'Previous sessions';
 
   return <header className="window-toolbar" data-tauri-drag-region="true" aria-label="Workspace controls">
@@ -102,6 +112,15 @@ export function WorkspaceToolbar({
           </button>)}
         </div>}
       </div>}
+      {shutdown && <button type="button" className="text-button shutdown-toggle"
+        aria-label="Shut down when idle" aria-pressed={!!shutdownArmed}
+        aria-describedby={shutdownDetail ? "shutdown-status-label" : undefined}
+        title={shutdown.phase === 'blocked' ? 'Close terminals with unknown status to continue' : shutdownArmed ? 'Cancel shutdown' : undefined}
+        disabled={shutdownPending || shutdown.phase === 'requested'} onClick={onToggleShutdown}>
+        <Moon />
+        <span>{shutdown.phase === 'requested' ? 'Shutting down…' : shutdownArmed ? <>Cancel<span className="shutdown-action-suffix"> shutdown</span></> : 'Shut down when idle'}</span>
+        {shutdownDetail && <span className="shutdown-detail" id="shutdown-status-label">{shutdownDetail}</span>}
+      </button>}
       <button type="button" className="icon-button" title="Settings" aria-label="Settings" onClick={onSettings}><Settings /></button>
       {onNewSession && <button type="button" className="primary toolbar-new-session" onClick={onNewSession}><Plus /> New session</button>}
     </div>

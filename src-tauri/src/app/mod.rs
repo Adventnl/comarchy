@@ -1,5 +1,6 @@
 mod commands;
 mod lifecycle;
+mod power;
 mod session_events;
 mod terminal_launch;
 mod terminals;
@@ -25,6 +26,7 @@ pub(crate) fn run() -> tauri::Result<()> {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_notification::init())
         .manage(Running::default())
+        .manage(power::Shutdown::default())
         .manage(CheckoutState::default())
         .manage(checkout::watch::CheckoutWatches::default())
         .manage(PtyManager::default())
@@ -34,6 +36,8 @@ pub(crate) fn run() -> tauri::Result<()> {
         .invoke_handler(tauri::generate_handler![
             commands::workspace_load,
             commands::workspace_save,
+            power::set_shutdown_when_idle,
+            power::shutdown_status,
             terminal_launch::start_terminal,
             terminals::write_terminal,
             terminals::resize_terminal,

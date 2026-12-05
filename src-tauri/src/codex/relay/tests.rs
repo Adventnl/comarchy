@@ -25,7 +25,9 @@ async fn exercise_relay() {
         model: Mutex::new(ThreadState::default()),
         sending: Mutex::new(()),
         emit: Arc::new(move |state| events.send(state).unwrap()),
+        unattended: Arc::new(AtomicBool::new(false)),
     });
+    let unattended = Arc::clone(&route.unattended);
     let relay = tauri::async_runtime::spawn(run_relay(terminal_listener, route));
     let mut terminal = connect(&terminal_path).await.unwrap();
     let (stream, _) = server_listener.accept().await.unwrap();
@@ -74,6 +76,28 @@ async fn exercise_relay() {
         observed.try_recv(),
         Err(mpsc::TryRecvError::Empty)
     ));
+
+    let prompt = json!({
+        "id": 2, "method": "turn/start", "params": {
+            "threadId": "thread", "input": [{"type": "text", "text": "Do the work", "text_elements": []}]
+        }
+    });
+    for enabled in [false, true, false] {
+        unattended.store(enabled, Ordering::Release);
+        terminal
+            .send(Message::text(prompt.to_string()))
+            .await
+            .unwrap();
+        let forwarded = json_message(&server.next().await.unwrap().unwrap()).unwrap();
+        if enabled {
+            let input = forwarded["params"]["input"].as_array().unwrap();
+            assert_eq!(input.len(), 2);
+            assert_eq!(input[0], prompt["params"]["input"][0]);
+            assert!(input[1]["text"].as_str().unwrap().contains("unattended"));
+        } else {
+            assert_eq!(forwarded, prompt);
+        }
+    }
 
     drop(server);
     assert!(relay.await.unwrap().is_err());
