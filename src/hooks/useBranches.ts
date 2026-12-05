@@ -63,7 +63,7 @@ export function useBranches(cwd: string, name: string, visible: boolean, agentBu
   const merge = () => run('merge', async () => {
     if (!canMerge || agentBusy) return;
     const confirmed = await desktopConnector.confirm(
-      `Commit all unignored changes on ${current}, push to origin, and merge a pull request into ${base}?`,
+      `Commit all unignored changes on ${current}, push to origin, merge a pull request into ${base}, and delete the merged branch?`,
       { title: 'PR & Merge', kind: 'warning', okLabel: 'PR & Merge', cancelLabel: 'Cancel' },
     );
     if (!confirmed) return;

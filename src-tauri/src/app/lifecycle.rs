@@ -44,19 +44,8 @@ pub(super) fn application_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry
         }
         menu.insert(&application, 0)?;
 
-        // Leave Command-W to the workspace, which knows which terminal is selected.
+        // The workspace handles terminal closing.
         menu.remove_at(1)?;
-        let close_window = MenuItem::with_id(
-            app,
-            "close-comarchy-window",
-            "Close Window",
-            true,
-            Some("CmdOrCtrl+Shift+W"),
-        )?;
-        let file = SubmenuBuilder::new(app, "File")
-            .item(&close_window)
-            .build()?;
-        menu.insert(&file, 1)?;
         if let Some(window) = menu
             .get(WINDOW_SUBMENU_ID)
             .and_then(|item| item.as_submenu().cloned())
@@ -80,12 +69,6 @@ fn has_active_prompt(running: &Running) -> bool {
 
 pub(super) fn request_quit(app: &AppHandle) {
     request_exit(app, "Quit Comarchy", "Quit");
-}
-
-pub(super) fn close_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.close();
-    }
 }
 
 fn request_exit(app: &AppHandle, title: &'static str, action: &'static str) {

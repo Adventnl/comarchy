@@ -19,8 +19,6 @@ pub(crate) fn run() -> tauri::Result<()> {
         .on_menu_event(|app, event| {
             if event.id() == "quit-comarchy" {
                 request_quit(app);
-            } else if event.id() == "close-comarchy-window" {
-                lifecycle::close_window(app);
             }
         })
         .plugin(tauri_plugin_dialog::init())
@@ -44,10 +42,10 @@ pub(crate) fn run() -> tauri::Result<()> {
             commands::codex_history,
             terminal_launch::codex_can_resume,
             commands::codex_inspect,
-            checkout::git::repository_root,
+            checkout::git::workspace_folder,
+            checkout::git::workspace_clone,
             checkout::branches::checkout_branch,
             checkout::status::checkout_status,
-            checkout::branches::prepare_agent_checkout,
             checkout::branches::listing::checkout_branches,
             checkout::branches::checkout_fetch_branches,
             checkout::branches::checkout_switch_branch,

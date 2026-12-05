@@ -1,7 +1,10 @@
 use super::protocol::{connect_rpc, rpc, CONNECT_TIMEOUT};
 use serde_json::json;
 use std::{
-    env, io,
+    collections::HashMap,
+    env,
+    ffi::OsString,
+    io,
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{self, Child, Command, ExitStatus, Stdio},
@@ -93,7 +96,11 @@ pub(super) struct Server {
 }
 
 impl Server {
-    pub(super) fn start(executable: &Path) -> Result<Self, String> {
+    pub(super) fn start(
+        executable: &Path,
+        cwd: Option<&Path>,
+        environment: &HashMap<OsString, OsString>,
+    ) -> Result<Self, String> {
         // macOS sockaddr_un paths are limited to 103 bytes.
         let directory = tempfile::Builder::new()
             .prefix("comarchy-")
@@ -101,11 +108,16 @@ impl Server {
             .map_err(|error| error.to_string())?;
         let path = directory.path().join("s");
         let current_executable = env::current_exe().map_err(|error| error.to_string())?;
-        let child = Command::new(current_executable)
+        let mut command = Command::new(current_executable);
+        if let Some(cwd) = cwd {
+            command.current_dir(cwd);
+        }
+        let child = command
             .arg(SUPERVISOR_MODE)
             .arg(executable)
             .arg(&path)
             .env("PATH", crate::platform::launch_env::gui_path())
+            .envs(environment)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

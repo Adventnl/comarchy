@@ -57,15 +57,8 @@ pub(super) fn publish(app: &AppHandle, id: &str, token: &str, state: LiveState, 
         return;
     }
     if state.thread_id.is_some() {
-        if let Err(error) = app
-            .state::<WorkspaceStore>()
-            .set_thread(id, state.saved_thread_id.as_deref())
-        {
-            let _ = app.emit(
-                "workspace-error",
-                format!("Could not save the conversation ID: {error}"),
-            );
-        }
+        app.state::<WorkspaceStore>()
+            .set_thread(id, state.saved_thread_id.as_deref());
     }
     let changed = session.state.status != state.status || session.state.turn_id != state.turn_id;
     let status = state.status;

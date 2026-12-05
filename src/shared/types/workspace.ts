@@ -11,6 +11,8 @@ export interface Repository {
   name: string;
   path: string;
   expanded: boolean;
+  plainFolder?: boolean;
+  lastOpenedAt?: number | null;
   historyPaths: string[];
   settings: RepositorySettings;
 }
@@ -19,6 +21,11 @@ export interface Workspace {
   id: string;
   name: string;
   repositories: Repository[];
+}
+
+export interface WorkspaceFolder {
+  path: string;
+  plainFolder: boolean;
 }
 
 export interface Session {

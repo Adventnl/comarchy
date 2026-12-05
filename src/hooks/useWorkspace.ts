@@ -1,26 +1,19 @@
 import { desktopConnector } from '../connectors/desktopConnector';
-import { createWorkspaceSaver } from '../services/workspaceService';
+import { activeWorkspace, createWorkspaceSaver, recentRepositories } from '../services/workspaceService';
 import { checkoutConnector } from '../connectors/checkoutConnector';
 import { terminalConnector } from '../connectors/terminalConnector';
 import { workspaceConnector } from '../connectors/workspaceConnector';
 import { useEffect, useRef, useState } from 'react';
 import { blankSettings } from '../shared/utils/workspace';
 import { fileName } from '../shared/utils/files';
-import type { Config, LaunchMode, LaunchRequest, LiveState, Repository, Session, Workspace, Worktree } from '../shared/types/workspace';
+import type { Config, LaunchMode, LaunchRequest, LiveState, Repository, Session, WorkspaceFolder, Worktree } from '../shared/types/workspace';
 
 const isMac = /Mac/.test(navigator.platform);
 
 type Overlay =
   | { type: 'workspace' | 'settings' }
-  | { type: 'repo' | 'history' | 'worktree' | 'new'; repoId: string; cwd?: string }
+  | { type: 'repo' | 'history' | 'worktree' | 'new'; repoId: string }
   | { type: 'move'; repoId: string; sessionId: string };
-
-function addRepositoryTo(workspace: Workspace, repo: Repository): Workspace {
-  if (workspace.repositories.some((item) => item.path === repo.path)) {
-    throw new Error('This repository is already in the workspace.');
-  }
-  return { ...workspace, repositories: [...workspace.repositories, repo] };
-}
 
 export function groupSessions(sessions: Session[]) {
   const groups = new Map<string, Session[]>();
@@ -39,6 +32,9 @@ export function useWorkspace() {
   const [save] = useState(() => createWorkspaceSaver(workspaceConnector.save));
   const starting = useRef(new Set<string>());
   const [focus, setFocus] = useState<string | null>(null);
+  const folderBusy = useRef(false);
+  const [folderOperation, setFolderOperation] = useState<'choosing' | 'cloning'>();
+  const closeRequests = useRef(0);
   const [terminalFocus, setTerminalFocus] = useState<{ id: string; request: number }>();
   const [maximized, setMaximized] = useState<string | null>(null);
   const [composing, setComposing] = useState<string | null>(null);
@@ -52,9 +48,10 @@ export function useWorkspace() {
   const saveFailure = useRef('');
   const [width, setWidth] = useState(1200);
   const workspaceSurface = useRef<HTMLElement>(null);
-  const workspace = config?.workspaces.find((item) => item.id === config.activeWorkspace);
+  const workspace = config && activeWorkspace(config);
   const groups = groupSessions(config?.sessions ?? []);
   const visible = groups.flat().filter((session) => session.workspaceId === workspace?.id);
+  const recent = config && !visible.length ? recentRepositories(config) : [];
   const selected = visible.find((session) => session.id === focus) ?? visible[0];
   const selectedRepo = workspace?.repositories.find((repo) => repo.id === selected?.repoId) ?? workspace?.repositories[0];
 
@@ -93,8 +90,9 @@ export function useWorkspace() {
     let disposed = false;
     void workspaceConnector.load().then((loaded) => {
       if (disposed) return;
-      current.current = loaded;
-      setConfig(loaded);
+      const restored = { ...loaded, activeWorkspace: activeWorkspace(loaded)?.id ?? '' };
+      current.current = restored;
+      setConfig(restored);
     }).catch((reason) => setError(String(reason)));
 
     const listeners = [
@@ -111,7 +109,6 @@ export function useWorkspace() {
         }
       }),
       workspaceConnector.onFocus((id) => { if (!disposed) focusTerminal(id); }),
-      workspaceConnector.onError((message) => { if (!disposed) setError(message); }),
     ];
     for (const listener of listeners) {
       void listener.catch((reason) => { if (!disposed) setError(String(reason)); });
@@ -145,27 +142,81 @@ export function useWorkspace() {
       .finally(() => { if (treeRequests.current.get(repo.id) === request) treeRequests.current.delete(repo.id); });
   }
 
-  useEffect(() => {
-    for (const repo of workspace?.repositories ?? []) if (repo.expanded) void refreshTrees(repo);
-  }, [workspace?.id]);
-
-  function openOverlay(type: 'new' | 'repo' | 'history' | 'worktree', repo: Repository, cwd?: string) {
+  function openOverlay(type: 'new' | 'repo' | 'history' | 'worktree', repo: Repository) {
     setRepoMenu(null);
-    if (type === 'history' || type === 'new') void refreshTrees(repo);
-    setOverlay({ type, repoId: repo.id, cwd });
+    if (!repo.plainFolder && (type === 'history' || type === 'new')) void refreshTrees(repo);
+    setOverlay({ type, repoId: repo.id });
   }
 
-  async function addRepository() {
-    if (!workspace) return;
+  async function addFolder({ path, plainFolder }: WorkspaceFolder, workspaceId = workspace?.id) {
+    const lastOpenedAt = Date.now();
+    const repo: Repository = {
+      id: crypto.randomUUID(), path, name: fileName(path), expanded: true, plainFolder, lastOpenedAt, historyPaths: [], settings: blankSettings,
+    };
+    const targetId = workspaceId ?? 'default';
+    await update((previous) => {
+      const target = previous.workspaces.find((item) => item.id === targetId);
+      if (!target) {
+        return { ...previous, activeWorkspace: targetId, workspaces: [...previous.workspaces, { id: targetId, name: 'Workspace', repositories: [repo] }] };
+      }
+      const existing = target.repositories.find((item) => item.path === path);
+      const repositories = existing
+        ? target.repositories.map((item) => item === existing ? { ...item, plainFolder, lastOpenedAt } : item)
+        : [...target.repositories, repo];
+      return { ...previous, workspaces: previous.workspaces.map((item) => item.id === targetId
+        ? { ...item, repositories } : item) };
+    });
+    const saved = current.current?.workspaces.find((item) => item.id === targetId)?.repositories.find((item) => item.path === path);
+    return { workspaceId: targetId, repo: saved ?? repo };
+  }
+
+  async function openRepository({ workspaceId, repo }: { workspaceId: string; repo: Repository }) {
+    const session = current.current?.sessions.find((item) => item.workspaceId === workspaceId && item.repoId === repo.id && item.cwd === repo.path);
+    if (session) focusTerminal(session.id);
+    else await addSession(repo, repo.name, repo.path, 'codex', null, false, undefined, workspaceId);
+  }
+
+  async function cloneRepository(url: string) {
+    if (folderBusy.current) return false;
+    folderBusy.current = true;
+    setFolderOperation('choosing');
+    setError('');
     try {
-      const chosen = await desktopConnector.choose({ directory: true, title: 'Add local repository' });
+      const parent = await desktopConnector.choose({ directory: true, title: 'Choose clone location' });
+      if (typeof parent !== 'string') return false;
+      setFolderOperation('cloning');
+      const folder = await workspaceConnector.cloneRepository(url, parent);
+      try {
+        await openRepository(await addFolder(folder));
+      } catch {
+        setError(`Cloned to ${folder.path}. Use Open from Folder to add it to the workspace.`);
+      }
+      return true;
+    } catch (reason) {
+      setError(String(reason));
+      return false;
+    } finally {
+      folderBusy.current = false;
+      setFolderOperation(undefined);
+    }
+  }
+
+  async function openFolder(startSession = false, path?: string) {
+    if (folderBusy.current) return;
+    folderBusy.current = true;
+    setFolderOperation('choosing');
+    setError('');
+    try {
+      const chosen = path ?? await desktopConnector.choose({ directory: true, title: 'Open from Folder' });
       if (typeof chosen !== 'string') return;
-      const path = await workspaceConnector.repositoryRoot(chosen);
-      const repo = { id: crypto.randomUUID(), path, name: fileName(path), expanded: true, historyPaths: [], settings: blankSettings };
-      await update((previous) => ({ ...previous, workspaces: previous.workspaces.map((item) =>
-        item.id === workspace.id ? addRepositoryTo(item, repo) : item) }));
-      if (current.current?.activeWorkspace === workspace.id) openOverlay('new', repo);
+      const folder = await workspaceConnector.openFolder(chosen);
+      const entry = await addFolder(folder);
+      if (startSession) await openRepository(entry);
     } catch (reason) { setError(String(reason)); }
+    finally {
+      folderBusy.current = false;
+      setFolderOperation(undefined);
+    }
   }
 
   function editRepo(id: string, edit: (repo: Repository) => Repository) {
@@ -182,19 +233,7 @@ export function useWorkspace() {
     starting.current.add(session.id);
     let requested = false;
     try {
-      let cwd = session.cwd;
-      let repo: Repository | undefined;
-      if (mode === 'codex') {
-        repo = current.current?.workspaces.find((item) => item.id === session.workspaceId)
-          ?.repositories.find((item) => item.id === session.repoId);
-        if (!repo) throw new Error('Repository no longer exists.');
-        cwd = await workspaceConnector.prepareAgentCheckout(repo.path, cwd, session.name);
-      }
       if (launches[session.id]) await terminalConnector.stop(session.id);
-      if (cwd !== session.cwd) {
-        await changeCheckout(session, cwd, session.threadId);
-        if (repo) void refreshTrees(repo);
-      }
       setStates((previous) => ({ ...previous, [session.id]: { status: 'idle', threadId: null, savedThreadId: null, turnId: null, message: null, canCompose: false } }));
       requested = true;
       setLaunches((previous) => ({ ...previous, [session.id]: { mode, threadId, fork, key: crypto.randomUUID() } }));
@@ -212,8 +251,8 @@ export function useWorkspace() {
     }
   }
 
-  async function addSession(repo: Repository, name: string, cwd: string, mode: LaunchMode, threadId: string | null = null, fork = false, after?: string) {
-    if (!workspace) return;
+  async function addSession(repo: Repository, name: string, cwd: string, mode: LaunchMode, threadId: string | null = null, fork = false, after?: string, workspaceId = workspace?.id) {
+    if (!workspaceId) return;
     try {
       if (threadId && !fork) {
         const existing = current.current?.sessions.find((session) =>
@@ -230,19 +269,21 @@ export function useWorkspace() {
           return;
         }
       }
-      const session: Session = { id: crypto.randomUUID(), repoId: repo.id, workspaceId: workspace.id, name, cwd, threadId: fork ? null : threadId };
+      const session: Session = { id: crypto.randomUUID(), repoId: repo.id, workspaceId, name, cwd, threadId: fork ? null : threadId };
       setOverlay(undefined);
-      setMaximized(null);
       await update((previous) => {
-        if (previous.sessions.filter((item) => item.workspaceId === workspace.id).length >= 6) {
+        if (!previous.workspaces.some((item) => item.id === workspaceId && item.repositories.some((itemRepo) => itemRepo.id === repo.id))) {
+          throw new Error('Open a folder in this workspace first.');
+        }
+        if (previous.sessions.filter((item) => item.workspaceId === workspaceId).length >= 6) {
           throw new Error('Close a session to make room in this workspace.');
         }
         const sessions = groupsForInsert(previous.sessions, session, after);
         return {
           ...previous, sessions,
-          workspaces: previous.workspaces.map((item) => item.id === workspace.id
+          workspaces: previous.workspaces.map((item) => item.id === workspaceId
             ? { ...item, repositories: item.repositories.map((itemRepo) => itemRepo.id === repo.id
-              ? { ...itemRepo, expanded: true, historyPaths: [...new Set([...itemRepo.historyPaths, cwd])] } : itemRepo) }
+              ? { ...itemRepo, expanded: true, lastOpenedAt: Date.now(), historyPaths: [...new Set([...itemRepo.historyPaths, cwd])] } : itemRepo) }
             : item),
         };
       });
@@ -262,7 +303,7 @@ export function useWorkspace() {
   async function closeSession(session: Session, nextTerminal?: string) {
     if (starting.current.has(session.id)) {
       setError('Wait for the terminal to finish opening.');
-      return;
+      return false;
     }
     starting.current.add(session.id);
     try {
@@ -270,16 +311,20 @@ export function useWorkspace() {
         const confirmed = await desktopConnector.confirm('Close this terminal and stop the active Codex prompt?', {
           title: session.name, kind: 'warning', okLabel: 'Close session', cancelLabel: 'Cancel',
         });
-        if (!confirmed) return;
+        if (!confirmed) return false;
         await terminalConnector.stop(session.id);
       }
       await update((previous) => ({ ...previous, sessions: previous.sessions.filter((item) => item.id !== session.id) }));
       setLaunches((previous) => { const next = { ...previous }; delete next[session.id]; return next; });
       setStates((previous) => { const next = { ...previous }; delete next[session.id]; return next; });
-      if (maximized === session.id) setMaximized(null);
-      if (composing === session.id) setComposing(null);
-      if (nextTerminal) focusTerminal(nextTerminal);
-    } catch (reason) { setError(String(reason)); }
+      setMaximized((value) => value === session.id ? null : value);
+      setComposing((value) => value === session.id ? null : value);
+      if (nextTerminal && current.current?.activeWorkspace === session.workspaceId) focusTerminal(nextTerminal);
+      return true;
+    } catch (reason) {
+      setError(String(reason));
+      return false;
+    }
     finally { starting.current.delete(session.id); }
   }
 
@@ -350,6 +395,25 @@ export function useWorkspace() {
   }
 
   useEffect(() => {
+    async function closeSelectedTerminal(session: Session) {
+      const { workspaceId } = session;
+      let id = session.id;
+      try {
+        while (closeRequests.current > 0 && current.current?.activeWorkspace === workspaceId) {
+          const sessions = groupSessions(current.current.sessions).flat().filter((item) => item.workspaceId === workspaceId);
+          const index = sessions.findIndex((item) => item.id === id);
+          const next = sessions[index + 1] ?? sessions[index - 1];
+          const target = sessions[index];
+          if (!target || !await closeSession(target, next?.id)) break;
+          closeRequests.current -= 1;
+          if (!next) break;
+          id = next.id;
+        }
+      } finally {
+        closeRequests.current = 0;
+      }
+    }
+
     function shortcuts(event: KeyboardEvent) {
       const primary = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
       const key = event.key.toLowerCase();
@@ -361,16 +425,13 @@ export function useWorkspace() {
         }
         return;
       }
-      if (isMac && primary && !event.altKey && !event.shiftKey && !event.isComposing && key === 'w') {
+      const close = primary || (isMac && event.ctrlKey && !event.metaKey);
+      if (close && !event.altKey && !event.shiftKey && !event.isComposing && key === 'w') {
         event.preventDefault();
         event.stopPropagation();
-        if (event.repeat) return;
-        if (selected && visible.length > 1 && !overlay) {
-          const index = visible.indexOf(selected);
-          void closeSession(selected, (visible[index + 1] ?? visible[index - 1])?.id);
-        } else {
-          void desktopConnector.closeWindow().catch((reason) => setError(String(reason)));
-        }
+        if (event.repeat || !selected || overlay || closeRequests.current >= visible.length) return;
+        closeRequests.current += 1;
+        if (closeRequests.current === 1) void closeSelectedTerminal(selected);
         return;
       }
       if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key === 'Enter' && selected
@@ -378,7 +439,7 @@ export function useWorkspace() {
         event.preventDefault();
         toggleComposer(selected.id);
       }
-      if (event.metaKey && event.key === ',') {
+      if (event.metaKey && event.key === ',' && !overlay) {
         event.preventDefault();
         setOverlay({ type: 'settings' });
       }
@@ -417,5 +478,5 @@ export function useWorkspace() {
     }
   }
 
-  return { config, focusSession, focusTerminal, setMaximized, maximized, composing, launches, states, trees, overlay, setOverlay, repoMenu, setRepoMenu, error, setError, width, workspaceSurface, workspace, groups, visible, selected, selectedRepo, update, refreshTrees, openOverlay, addRepository, editRepo, launch, addSession, closeSession, removeWorktree, switchBranch, moveSession, toggleComposer, terminalFocus, finishLaunch, reorderSession };
+  return { config, folderOperation, cloneRepository, focusSession, focusTerminal, setMaximized, maximized, composing, launches, states, trees, overlay, setOverlay, repoMenu, setRepoMenu, error, setError, width, workspaceSurface, workspace, groups, visible, recent, selected, selectedRepo, update, refreshTrees, openOverlay, openFolder, editRepo, launch, addSession, closeSession, removeWorktree, switchBranch, moveSession, toggleComposer, terminalFocus, finishLaunch, reorderSession };
 }

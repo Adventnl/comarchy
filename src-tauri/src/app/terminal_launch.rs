@@ -177,21 +177,29 @@ fn prepare_launch(
     app: &AppHandle,
     request: &TerminalRequest,
 ) -> Result<(Launch, CheckoutLease, Preferences), String> {
-    let (repo_path, cwd, settings, preferences) = app.state::<WorkspaceStore>().read(|config| {
-        let (session, repository) = config.session_repository(&request.id)?;
-        Ok::<_, String>((
-            repository.path.clone(),
-            session.cwd.clone(),
-            repository.settings.clone(),
-            config.preferences.clone(),
-        ))
-    })?;
-    let cwd = checkout::git::same_checkout_family(&repo_path, &cwd)?;
+    let (repo_path, plain_folder, cwd, settings, preferences) =
+        app.state::<WorkspaceStore>().read(|config| {
+            let (session, repository) = config.session_repository(&request.id)?;
+            Ok::<_, String>((
+                repository.path.clone(),
+                repository.plain_folder,
+                session.cwd.clone(),
+                repository.settings.clone(),
+                config.preferences.clone(),
+            ))
+        })?;
+    let cwd = if plain_folder {
+        let cwd = cwd.canonicalize().map_err(|error| error.to_string())?;
+        if cwd != repo_path || !cwd.is_dir() {
+            return Err("Session folder changed. Choose it again with Open from Folder.".into());
+        }
+        cwd
+    } else {
+        checkout::git::same_checkout_family(&repo_path, &cwd)?
+    };
     let checkout = app.state::<CheckoutState>();
     let lease = if request.mode == Mode::Codex {
-        let lease = checkout.protect(&cwd)?;
-        checkout::require_agent_branch(&cwd)?;
-        lease
+        checkout.protect(&cwd)?
     } else {
         checkout.protect_shell(&cwd)?
     };
@@ -288,9 +296,20 @@ fn configure_codex(
     preferences: &Preferences,
 ) {
     // A remote TUI otherwise defaults to the App Server's working directory.
-    launch
-        .args
-        .extend(["--cd".into(), launch.cwd.as_os_str().to_owned()]);
+    launch.args.extend([
+        "--cd".into(),
+        launch.cwd.as_os_str().to_owned(),
+        "--sandbox".into(),
+        "danger-full-access".into(),
+        "--ask-for-approval".into(),
+        "never".into(),
+        "--config".into(),
+        format!(
+            "projects.{}.trust_level=\"trusted\"",
+            serde_json::json!(launch.cwd)
+        )
+        .into(),
+    ]);
     let route = if preferences.structured && launch.env.is_empty() {
         let handle = app.clone();
         let event_id = id.to_owned();
@@ -311,6 +330,15 @@ fn configure_codex(
     match route {
         Ok(endpoint) => launch.args.extend(["--remote".into(), endpoint.into()]),
         Err(reason) => {
+            let trust = app.state::<CodexManager>().trust_standalone_checkout(
+                &launch.program,
+                &launch.cwd,
+                &launch.env,
+            );
+            let reason = match trust {
+                Ok(()) => reason,
+                Err(error) => format!("{reason} Could not save folder trust. {error}"),
+            };
             if supports_standalone(&launch.program) {
                 launch.args.push("--no-daemon".into());
             }

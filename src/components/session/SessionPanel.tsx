@@ -47,7 +47,9 @@ export function SessionPanel({ session, repo, request, live, preferences, active
   const id = session.id;
   const tabButtons = useRef<Array<HTMLButtonElement | null>>([]);
   const { tab, setTab, branch, error, readyKey, status, thread, resumeThread, checkingResume, launchKey, connect, write, resize, report, start, isStopped, hasFailed, processLabel, editor, chooseComposer, send, clipboard } =
-    useSessionPanel({ session, request, live, visible, terminalFocus, composing, codexPath: preferences.codexPath, onLaunch, onLaunchSettled, onComposer });
+    useSessionPanel({ session, request, live, visible, plainFolder: repo.plainFolder, terminalFocus, composing, codexPath: preferences.codexPath, onLaunch, onLaunchSettled, onComposer });
+
+  const availableTabs = repo.plainFolder ? tabs.slice(0, 1) : tabs;
 
   return <article className={'session-panel' + (active ? ' active' : '')} aria-label={session.name} onPointerDown={onFocus} onFocusCapture={onFocus}>
     <header className="session-header">
@@ -95,15 +97,15 @@ export function SessionPanel({ session, repo, request, live, preferences, active
     </header>
     <div className="session-strip">
       <div className="session-tabs" role="tablist" aria-label={session.name + ' views'}>
-        {tabs.map(({ title, Icon }, index) => <button key={title} role="tab" aria-selected={tab === title} title={title} aria-label={title}
+        {availableTabs.map(({ title, Icon }, index) => <button key={title} role="tab" aria-selected={tab === title} title={title} aria-label={title}
           id={id + '-tab-' + index} aria-controls={id + '-view-' + index} tabIndex={tab === title ? 0 : -1}
           ref={(button) => { tabButtons.current[index] = button; }}
           onKeyDown={(event) => {
-            const next = { ArrowLeft: (index + tabs.length - 1) % tabs.length,
-              ArrowRight: (index + 1) % tabs.length, Home: 0, End: tabs.length - 1 }[event.key];
+            const next = { ArrowLeft: (index + availableTabs.length - 1) % availableTabs.length,
+              ArrowRight: (index + 1) % availableTabs.length, Home: 0, End: availableTabs.length - 1 }[event.key];
             if (next === undefined) return;
             event.preventDefault();
-            setTab(tabs[next]!.title);
+            setTab(availableTabs[next]!.title);
             tabButtons.current[next]?.focus();
           }}
           onClick={() => setTab(title)}><Icon /> <span>{title}</span></button>)}
@@ -139,16 +141,18 @@ export function SessionPanel({ session, repo, request, live, preferences, active
         {composing && <Composer sessionName={session.name} threadId={thread} canCompose={!!live?.canCompose} visible={visible && tab === 'Terminal'}
           send={send} onClose={onComposer} />}
       </div>
-      <div className="session-view" id={id + '-view-1'} role="tabpanel" aria-labelledby={id + '-tab-1'} hidden={tab !== 'Explorer'}>
-        {tab === 'Explorer' && <Explorer key={session.cwd} cwd={session.cwd} />}
-      </div>
-      <div className="session-view" id={id + '-view-2'} role="tabpanel" aria-labelledby={id + '-tab-2'} hidden={tab !== 'Source Control'}>
-        {tab === 'Source Control' && <SourceControl key={session.cwd} cwd={session.cwd} />}
-      </div>
-      <div className="session-view" id={id + '-view-3'} role="tabpanel" aria-labelledby={id + '-tab-3'} hidden={tab !== 'Branches'}>
-        <Branches key={session.cwd} session={session} onSwitch={onSwitchBranch} visible={tab === 'Branches' && visible}
-          agentBusy={request?.mode === 'codex' && !isStopped && ['working', 'needsApproval', 'needsInput'].includes(status)} />
-      </div>
+      {!repo.plainFolder && <>
+        <div className="session-view" id={id + '-view-1'} role="tabpanel" aria-labelledby={id + '-tab-1'} hidden={tab !== 'Explorer'}>
+          {tab === 'Explorer' && <Explorer key={session.cwd} cwd={session.cwd} />}
+        </div>
+        <div className="session-view" id={id + '-view-2'} role="tabpanel" aria-labelledby={id + '-tab-2'} hidden={tab !== 'Source Control'}>
+          {tab === 'Source Control' && <SourceControl key={session.cwd} cwd={session.cwd} />}
+        </div>
+        <div className="session-view" id={id + '-view-3'} role="tabpanel" aria-labelledby={id + '-tab-3'} hidden={tab !== 'Branches'}>
+          <Branches key={session.cwd} session={session} onSwitch={onSwitchBranch} visible={tab === 'Branches' && visible}
+            agentBusy={request?.mode === 'codex' && !isStopped && ['working', 'needsApproval', 'needsInput'].includes(status)} />
+        </div>
+      </>}
     </div>
   </article>;
 }

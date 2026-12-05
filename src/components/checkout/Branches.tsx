@@ -23,6 +23,7 @@ export function Branches({ session, agentBusy, onSwitch, visible }: {
         onClick={() => void merge()}><GitMerge /> {busy === 'merge' ? 'Publishing…' : 'PR & Merge'}</button>
     </div>
     {error && <div className="checkout-note checkout-failure" role="alert">{error}</div>}
+    {result?.cleanupError && <div className="checkout-note checkout-failure" role="alert">Branch cleanup failed. {result.cleanupError}</div>}
     {result && <div className="checkout-toolbar branch-result" role="status">
       <span>{result.state === 'MERGED' ? 'Merged' : 'Merge pending'} · PR #{result.number}</span>
       <button type="button" title={result.url} onClick={() => void copy(result.url)}><Copy /> {copied ? 'Copied' : 'Copy link'}</button>

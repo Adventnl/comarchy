@@ -4,6 +4,7 @@ use crate::platform::{
     process::{capture, spawn_piped},
 };
 use std::{
+    fs,
     io::{self, Write},
     path::{Path, PathBuf},
     process::{ExitStatus, Stdio},
@@ -141,9 +142,96 @@ pub(super) fn index_lock(root: &Path) -> Result<PathBuf, String> {
     Ok(PathBuf::from(line_ending(&result.text())))
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceFolder {
+    path: PathBuf,
+    plain_folder: bool,
+}
+
 #[tauri::command]
-pub async fn repository_root(path: String) -> Result<String, String> {
-    background(move || Ok(root_for(Path::new(&path))?.to_string_lossy().into_owned())).await
+pub async fn workspace_folder(path: String) -> Result<WorkspaceFolder, String> {
+    background(move || {
+        let folder = Path::new(&path)
+            .canonicalize()
+            .map_err(|error| error.to_string())?;
+        if !folder.is_dir() {
+            return Err("Choose a folder.".into());
+        }
+        Ok(match root_for(&folder) {
+            Ok(path) => WorkspaceFolder {
+                path,
+                plain_folder: false,
+            },
+            Err(_) => WorkspaceFolder {
+                path: folder,
+                plain_folder: true,
+            },
+        })
+    })
+    .await
+}
+
+fn github_repository_name(url: &str) -> Result<&str, String> {
+    let path = [
+        "https://github.com/",
+        "git@github.com:",
+        "ssh://git@github.com/",
+    ]
+    .iter()
+    .find_map(|prefix| url.strip_prefix(prefix));
+    let valid_component = |part: &str| {
+        !part.is_empty()
+            && part != "."
+            && part != ".."
+            && part
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+    };
+    if let Some((owner, repo)) = path.and_then(|path| path.split_once('/')) {
+        let name = repo.strip_suffix(".git").unwrap_or(repo);
+        if valid_component(owner) && valid_component(name) && !name.eq_ignore_ascii_case(".git") {
+            return Ok(name);
+        }
+    }
+    Err("Enter a GitHub HTTPS or SSH clone URL.".into())
+}
+
+fn clone_repository(parent: &Path, url: &str, name: &str) -> Result<WorkspaceFolder, String> {
+    let parent = parent.canonicalize().map_err(|error| error.to_string())?;
+    let path = parent.join(name);
+    fs::create_dir(&path).map_err(|error| match error.kind() {
+        io::ErrorKind::AlreadyExists => {
+            format!("A folder named {name} already exists. Choose another location.")
+        }
+        _ => format!("Could not create the destination folder. {error}"),
+    })?;
+    let result = git(
+        &parent,
+        &["clone", "--", url, name],
+        false,
+        None,
+        MAX_GIT_OUTPUT,
+    )
+    .and_then(|output| output.checked(&[0]));
+    if let Err(error) = result {
+        let _ = fs::remove_dir(&path);
+        return Err(format!("Could not clone the repository. {error}"));
+    }
+    Ok(WorkspaceFolder {
+        path,
+        plain_folder: false,
+    })
+}
+
+#[tauri::command]
+pub async fn workspace_clone(url: String, parent: String) -> Result<WorkspaceFolder, String> {
+    background(move || {
+        let url = url.trim().trim_end_matches('/');
+        let name = github_repository_name(url)?;
+        clone_repository(Path::new(&parent), url, name)
+    })
+    .await
 }
 
 pub(super) fn branch_name(root: &Path, branch: &str) -> Result<(), String> {
@@ -182,4 +270,54 @@ pub(crate) fn same_checkout_family(repository: &Path, cwd: &Path) -> Result<Path
         return Err("The checkout does not belong to this repository.".into());
     }
     Ok(cwd)
+}
+
+#[cfg(test)]
+mod clone_tests {
+    use super::*;
+
+    #[test]
+    fn clone_url_requires_a_github_repository() {
+        for url in [
+            "https://github.com/owner/my-repo.git",
+            "git@github.com:owner/my-repo.git",
+            "ssh://git@github.com/owner/my-repo",
+        ] {
+            assert_eq!(github_repository_name(url).unwrap(), "my-repo");
+        }
+        for url in [
+            "https://github.com.example/owner/repo.git",
+            "https://token@github.com/owner/repo.git",
+            "https://github.com/owner/../repo",
+            "https://github.com/owner/..",
+            "https://github.com/owner/.git.git",
+        ] {
+            assert!(github_repository_name(url).is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn clone_uses_chosen_parent_and_preserves_existing_destinations() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("source");
+        fs::create_dir(&source).unwrap();
+        git(&source, &["init", "--bare"], false, None, MAX_GIT_OUTPUT)
+            .unwrap()
+            .checked(&[0])
+            .unwrap();
+        let parent = temp.path().join("chosen");
+        fs::create_dir(&parent).unwrap();
+        let url = source.to_str().unwrap();
+        let folder = clone_repository(&parent, url, "repo").unwrap();
+        assert_eq!(folder.path, parent.canonicalize().unwrap().join("repo"));
+        assert_eq!(root_for(&folder.path).unwrap(), folder.path);
+        assert!(!folder.plain_folder);
+        let marker = folder.path.join("keep");
+        fs::write(&marker, "keep").unwrap();
+        assert!(clone_repository(&parent, url, "repo").is_err());
+        assert_eq!(fs::read_to_string(marker).unwrap(), "keep");
+        assert!(clone_repository(&parent, "./missing", "retry").is_err());
+        assert!(!parent.join("retry").exists());
+        assert!(clone_repository(&parent, url, "retry").is_ok());
+    }
 }

@@ -1,5 +1,23 @@
 import type { Config } from '../shared/types/workspace';
 
+export function activeWorkspace(config: Config) {
+  return config.workspaces.find((workspace) => workspace.id === config.activeWorkspace)
+    ?? config.workspaces.find((workspace) => workspace.repositories.length > 0)
+    ?? config.workspaces[0];
+}
+
+export function recentRepositories(config: Config) {
+  const repositories = config.workspaces.flatMap((workspace) => workspace.repositories).reverse()
+    .filter((repo) => !repo.plainFolder)
+    .sort((left, right) => (right.lastOpenedAt ?? 0) - (left.lastOpenedAt ?? 0));
+  const unique = new Map<string, (typeof repositories)[number]>();
+  for (const repo of repositories) {
+    if (!unique.has(repo.path)) unique.set(repo.path, repo);
+    if (unique.size === 3) break;
+  }
+  return [...unique.values()];
+}
+
 export function createWorkspaceSaver(persist: (config: Config) => Promise<void>) {
   let pending = Promise.resolve();
 

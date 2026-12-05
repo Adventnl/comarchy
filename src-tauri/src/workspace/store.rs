@@ -15,8 +15,12 @@ pub struct WorkspaceStore {
 impl WorkspaceStore {
     pub fn open(path: PathBuf) -> Result<Self, String> {
         let config = match fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map_err(|error| format!("Could not read {}: {error}", path.display()))?,
+            Ok(bytes) => {
+                let mut persisted: Config = serde_json::from_slice(&bytes)
+                    .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
+                persisted.sessions.clear();
+                persisted
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Config::default(),
             Err(error) => return Err(error.to_string()),
         };
@@ -51,26 +55,19 @@ impl WorkspaceStore {
                 session.thread_id.clone_from(thread);
             }
         }
+        // Live sessions are shared with the frontend through IPC and belong to this process.
+        let sessions = std::mem::take(&mut next.sessions);
         self.persist(&next)?;
+        next.sessions = sessions;
         *current = next;
         Ok(())
     }
 
-    pub fn set_thread(&self, id: &str, thread: Option<&str>) -> Result<(), String> {
+    pub fn set_thread(&self, id: &str, thread: Option<&str>) {
         let mut current = self.config.lock().unwrap();
-        let Some(index) = current.sessions.iter().position(|session| session.id == id) else {
-            return Ok(());
-        };
-        let session = &mut current.sessions[index];
-        if session.thread_id.as_deref() == thread {
-            return Ok(());
+        if let Some(session) = current.sessions.iter_mut().find(|session| session.id == id) {
+            session.thread_id = thread.map(str::to_owned);
         }
-        let previous = std::mem::replace(&mut session.thread_id, thread.map(str::to_owned));
-        let result = self.persist(&current);
-        if result.is_err() {
-            current.sessions[index].thread_id = previous;
-        }
-        result
     }
 
     fn persist(&self, config: &Config) -> Result<(), String> {
@@ -110,17 +107,16 @@ mod tests {
     }
 
     #[test]
-    fn stale_save_keeps_persisted_thread_until_checkout_changes() {
+    fn stale_save_keeps_live_thread_until_checkout_changes() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("workspace.json");
-        let store = WorkspaceStore::open(path.clone()).unwrap();
+        let store = WorkspaceStore::open(path).unwrap();
         let mut stale = config_with_session();
         store.save(stale.clone()).unwrap();
-        store.set_thread("session", Some("active-thread")).unwrap();
+        store.set_thread("session", Some("active-thread"));
         store.save(stale.clone()).unwrap();
-        let persisted = WorkspaceStore::open(path).unwrap().get();
         assert_eq!(
-            persisted.sessions[0].thread_id.as_deref(),
+            store.get().sessions[0].thread_id.as_deref(),
             Some("active-thread")
         );
 
@@ -130,33 +126,35 @@ mod tests {
     }
 
     #[test]
-    fn failed_thread_persist_restores_the_in_memory_value() {
+    fn terminal_sessions_are_only_available_in_the_running_process() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("workspace.json");
+        let mut config = config_with_session();
+        config.sidebar_hidden = true;
+        // Older versions wrote their terminal list to the workspace file.
+        fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
         let store = WorkspaceStore::open(path.clone()).unwrap();
-        store.save(config_with_session()).unwrap();
-        store.set_thread("session", Some("saved")).unwrap();
+        assert!(store.get().sessions.is_empty());
+        assert!(store.get().sidebar_hidden);
 
-        fs::remove_file(&path).unwrap();
-        fs::create_dir(&path).unwrap();
-        assert!(store.set_thread("session", None).is_err());
-        assert_eq!(store.get().sessions[0].thread_id.as_deref(), Some("saved"));
+        store.save(config).unwrap();
+        assert_eq!(store.get().sessions.len(), 1);
+        let disk: Config = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert!(disk.sessions.is_empty());
+        assert!(disk.sidebar_hidden);
     }
 
     #[test]
     fn stale_save_does_not_restore_a_cleared_thread() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("workspace.json");
-        let store = WorkspaceStore::open(path.clone()).unwrap();
+        let store = WorkspaceStore::open(path).unwrap();
         store.save(config_with_session()).unwrap();
-        store.set_thread("session", Some("saved")).unwrap();
+        store.set_thread("session", Some("saved"));
         let stale = store.get();
 
-        store.set_thread("session", None).unwrap();
+        store.set_thread("session", None);
         store.save(stale).unwrap();
-        assert_eq!(
-            WorkspaceStore::open(path).unwrap().get().sessions[0].thread_id,
-            None
-        );
+        assert_eq!(store.get().sessions[0].thread_id, None);
     }
 }

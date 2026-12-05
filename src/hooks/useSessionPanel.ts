@@ -12,6 +12,7 @@ interface PanelState {
   request: LaunchRequest | undefined;
   live: LiveState | undefined;
   visible: boolean;
+  plainFolder?: boolean;
   terminalFocus?: number;
   composing: boolean;
   codexPath: string;
@@ -20,7 +21,7 @@ interface PanelState {
   onComposer: () => void;
 }
 
-export function useSessionPanel({ session, request, live, visible, terminalFocus, composing, codexPath, onLaunch, onLaunchSettled, onComposer }: PanelState) {
+export function useSessionPanel({ session, request, live, visible, plainFolder, terminalFocus, composing, codexPath, onLaunch, onLaunchSettled, onComposer }: PanelState) {
   const [tab, setTab] = useState<Tab>('Terminal');
   const [branch, setBranch] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -37,7 +38,7 @@ export function useSessionPanel({ session, request, live, visible, terminalFocus
   useEffect(() => { if (terminalFocus !== undefined) setTab('Terminal'); }, [terminalFocus]);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || plainFolder) return;
     let disposed = false;
     let revision = 0;
     const refresh = () => {
@@ -49,7 +50,7 @@ export function useSessionPanel({ session, request, live, visible, terminalFocus
     refresh();
     const stop = watchCheckout(session.cwd, refresh, (reason) => console.error(reason));
     return () => { disposed = true; stop(); };
-  }, [session.cwd, visible]);
+  }, [session.cwd, visible, plainFolder]);
 
   const connect = useCallback((rows: number, cols: number, onData: (data: ArrayBuffer) => void) => {
     if (!launchKey || !launchMode) return Promise.reject(new Error('Start a terminal first.'));

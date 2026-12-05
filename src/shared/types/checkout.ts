@@ -68,4 +68,5 @@ export interface PullRequest {
   number: number;
   url: string;
   state: string;
+  cleanupError: string | null;
 }

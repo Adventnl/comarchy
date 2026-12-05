@@ -7,11 +7,12 @@ import { Clock3, FolderOpen, GitBranch, GitFork, History, Play, Search, X } from
 import type { HistoryThread, Preferences, Repository, RepositorySettings, Session, Worktree } from '../../shared/types/workspace';
 import { fileName } from '../../shared/utils/files';
 
-export function Dialog({ title, onClose, children, wide = false }: {
+export function Dialog({ title, onClose, children, wide = false, busy = false }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
   wide?: boolean;
+  busy?: boolean;
 }) {
   const target = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -24,8 +25,8 @@ export function Dialog({ title, onClose, children, wide = false }: {
     };
   }, []);
   return <dialog ref={target} className={'dialog' + (wide ? ' dialog-wide' : '')} aria-label={title}
-    onCancel={(event) => { event.preventDefault(); onClose(); }}>
-    <header className="dialog-header"><h2>{title}</h2><button className="icon-button" aria-label="Close dialog" onClick={onClose}><X /></button></header>
+    onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}>
+    <header className="dialog-header"><h2>{title}</h2><button className="icon-button" aria-label="Close dialog" disabled={busy} onClick={onClose}><X /></button></header>
     <div className="dialog-body">{children}</div>
   </dialog>;
 }

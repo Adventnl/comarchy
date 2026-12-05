@@ -1,7 +1,33 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { createWorkspaceSaver } from '../src/services/workspaceService.ts';
+import { activeWorkspace, createWorkspaceSaver, recentRepositories } from '../src/services/workspaceService.ts';
+
+test('saved and legacy workspace selections resolve before the first interaction', () => {
+  const empty = { id: 'default', repositories: [] };
+  const populated = { id: 'projects', repositories: [{ path: '/projects/app' }] };
+  const workspaces = [empty, populated];
+  assert.equal(activeWorkspace({ activeWorkspace: 'default', workspaces }), empty);
+  assert.equal(activeWorkspace({ activeWorkspace: 'projects', workspaces }), populated);
+  assert.equal(activeWorkspace({ activeWorkspace: '', workspaces }), populated);
+});
+
+test('recent repositories are ordered, unique, limited to three, and include legacy entries', () => {
+  const config = { workspaces: [
+    { repositories: [
+      { path: '/first-legacy' },
+      { path: '/latest', lastOpenedAt: 30 },
+      { path: '/second-legacy' },
+    ] },
+    { repositories: [
+      { path: '/latest', lastOpenedAt: 10 },
+      { path: '/middle', lastOpenedAt: 20 },
+      { path: '/plain', lastOpenedAt: 40, plainFolder: true },
+    ] },
+  ] };
+  assert.deepEqual(recentRepositories(config).map((repo) => repo.path), ['/latest', '/middle', '/second-legacy']);
+  assert.deepEqual(recentRepositories({ workspaces: [] }), []);
+});
 
 test('failed writes leave committed state intact and the queue accepts the next edit', async () => {
   let current = { activeWorkspace: 'default', sidebarHidden: false, sessions: [] };

@@ -11,6 +11,7 @@ use futures_util::future::join_all;
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
+    ffi::OsString,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -20,6 +21,29 @@ use tokio::net::UnixListener;
 pub struct CodexManager {
     process: Mutex<Option<Server>>,
     routes: Mutex<HashMap<String, Relay>>,
+}
+
+async fn trust_checkout(server: &Path, checkout: &Path) -> Result<(), String> {
+    let mut connection = connect_rpc(server).await?;
+    let config = rpc(&mut connection, "config/read", json!({ "cwd": checkout })).await?;
+    if config["config"]["projects"][checkout.to_string_lossy().as_ref()]["trust_level"] == "trusted"
+    {
+        return Ok(());
+    }
+    rpc(
+        &mut connection,
+        "config/batchWrite",
+        json!({
+            "edits": [{
+                "keyPath": format!("projects.{}.trust_level", json!(checkout)),
+                "value": "trusted",
+                "mergeStrategy": "replace"
+            }],
+            "reloadUserConfig": true
+        }),
+    )
+    .await?;
+    Ok(())
 }
 
 impl CodexManager {
@@ -32,6 +56,7 @@ impl CodexManager {
     ) -> Result<String, String> {
         let checkout = cwd.canonicalize().map_err(|error| error.to_string())?;
         self.with_server(executable, |server| {
+            tauri::async_runtime::block_on(trust_checkout(&server.path, &checkout))?;
             let directory =
                 tempfile::tempdir_in(server.directory.path()).map_err(|error| error.to_string())?;
 
@@ -66,6 +91,21 @@ impl CodexManager {
                 .insert(id.to_owned(), Relay { route, task });
             Ok(format!("unix://{}", path.display()))
         })
+    }
+
+    pub fn trust_standalone_checkout(
+        &self,
+        executable: &Path,
+        cwd: &Path,
+        environment: &HashMap<OsString, OsString>,
+    ) -> Result<(), String> {
+        if environment.is_empty() {
+            return self.with_server(executable, |server| {
+                tauri::async_runtime::block_on(trust_checkout(&server.path, cwd))
+            });
+        }
+        let server = Server::start(executable, Some(cwd), environment)?;
+        tauri::async_runtime::block_on(trust_checkout(&server.path, cwd))
     }
 
     pub fn close(&self, id: &str) {
@@ -238,7 +278,7 @@ impl CodexManager {
             }
         }
         process.take();
-        let server = Server::start(executable)?;
+        let server = Server::start(executable, None, &HashMap::new())?;
         let result = run(&server);
         *process = Some(server);
         result

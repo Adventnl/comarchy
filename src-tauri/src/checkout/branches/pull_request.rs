@@ -35,6 +35,8 @@ pub struct PullRequest {
     state: String,
     head_ref_oid: String,
     is_cross_repository: bool,
+    #[serde(default, skip_deserializing)]
+    cleanup_error: Option<String>,
 }
 
 fn json<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, String> {
@@ -204,6 +206,54 @@ impl Target<'_> {
     }
 }
 
+fn delete_merged_branch(root: &Path, branch: &str, head: &str) -> Result<(), String> {
+    let reference = format!("{LOCAL}{branch}");
+    let remote = read_git(root, &["ls-remote", "--refs", "origin", &reference])?;
+    if !remote.bytes.is_empty() {
+        write_git(
+            root,
+            &[
+                "push",
+                "--no-mirror",
+                &format!("--force-with-lease={reference}:{head}"),
+                "origin",
+                &format!(":{reference}"),
+            ],
+        )?;
+    }
+
+    let tracking_ref = format!("{ORIGIN}{branch}");
+    if revision(root, &tracking_ref).is_ok_and(|tip| tip == head) {
+        write_git(root, &["update-ref", "-d", &tracking_ref, head])?;
+    }
+    if current_branch(root)?.as_deref() != Some(branch) || revision(root, "HEAD")? != head {
+        return Err("The local branch changed during the merge.".into());
+    }
+    // Detach at the existing commit without changing the index or checkout files.
+    write_git(root, &["update-ref", "--no-deref", "HEAD", head, head])?;
+    if super::list_worktrees(root, false)?
+        .iter()
+        .any(|tree| tree.branch.as_deref() == Some(branch))
+    {
+        return Err("The branch is checked out in another worktree.".into());
+    }
+    write_git(root, &["update-ref", "-d", &reference, head])
+}
+
+fn finish_merge(
+    root: &Path,
+    branch: &str,
+    head: &str,
+    base_refspec: &str,
+    mut pr: PullRequest,
+) -> PullRequest {
+    if pr.state == "MERGED" && pr.head_ref_oid == head && !pr.is_cross_repository {
+        let _ = write_git(root, &["fetch", "origin", base_refspec]);
+        pr.cleanup_error = delete_merged_branch(root, branch, head).err();
+    }
+    pr
+}
+
 fn publish(
     state: &CheckoutState,
     root: &Path,
@@ -229,7 +279,7 @@ fn publish(
     let head = target.commit_checkout(root)?;
     let mut existing = find_pr(&github, repo, base, branch, &head)?;
     if let Some(pr) = existing.take_if(|pr| pr.state == "MERGED") {
-        return Ok(pr);
+        return Ok(finish_merge(root, branch, &head, &refspec, pr));
     }
     let count = read_git(
         root,
@@ -278,13 +328,10 @@ fn publish(
         Draft::New(body) => target.create_pr(root, &head, count, body.path(), &github)?,
     };
     if pr.state == "MERGED" {
-        return Ok(pr);
+        return Ok(finish_merge(root, branch, &head, &refspec, pr));
     }
     let result = target.merge_pr(pr, &head, strategy, &github)?;
-    if result.state == "MERGED" {
-        let _ = write_git(root, &["fetch", "origin", &refspec]);
-    }
-    Ok(result)
+    Ok(finish_merge(root, branch, &head, &refspec, result))
 }
 
 pub(crate) fn merge_current_branch(

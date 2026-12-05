@@ -20,6 +20,10 @@ pub struct Repository {
     #[serde(default)]
     pub expanded: bool,
     #[serde(default)]
+    pub plain_folder: bool,
+    #[serde(default)]
+    pub last_opened_at: Option<u64>,
+    #[serde(default)]
     pub history_paths: Vec<PathBuf>,
     #[serde(default)]
     pub settings: RepositorySettings,

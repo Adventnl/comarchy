@@ -11,6 +11,4 @@ pub(crate) mod worktrees;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use branches::require_agent_branch;
-
 pub(crate) use protection::{CheckoutLease, CheckoutState};
