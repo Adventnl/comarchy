@@ -56,16 +56,16 @@ impl WorkspaceStore {
         Ok(())
     }
 
-    pub fn set_thread(&self, id: &str, thread: &str) -> Result<(), String> {
+    pub fn set_thread(&self, id: &str, thread: Option<&str>) -> Result<(), String> {
         let mut current = self.config.lock().unwrap();
         let Some(index) = current.sessions.iter().position(|session| session.id == id) else {
             return Ok(());
         };
         let session = &mut current.sessions[index];
-        if session.thread_id.as_deref() == Some(thread) {
+        if session.thread_id.as_deref() == thread {
             return Ok(());
         }
-        let previous = session.thread_id.replace(thread.into());
+        let previous = std::mem::replace(&mut session.thread_id, thread.map(str::to_owned));
         let result = self.persist(&current);
         if result.is_err() {
             current.sessions[index].thread_id = previous;
@@ -116,7 +116,7 @@ mod tests {
         let store = WorkspaceStore::open(path.clone()).unwrap();
         let mut stale = config_with_session();
         store.save(stale.clone()).unwrap();
-        store.set_thread("session", "active-thread").unwrap();
+        store.set_thread("session", Some("active-thread")).unwrap();
         store.save(stale.clone()).unwrap();
         let persisted = WorkspaceStore::open(path).unwrap().get();
         assert_eq!(
@@ -135,11 +135,28 @@ mod tests {
         let path = directory.path().join("workspace.json");
         let store = WorkspaceStore::open(path.clone()).unwrap();
         store.save(config_with_session()).unwrap();
-        store.set_thread("session", "saved").unwrap();
+        store.set_thread("session", Some("saved")).unwrap();
 
         fs::remove_file(&path).unwrap();
         fs::create_dir(&path).unwrap();
-        assert!(store.set_thread("session", "failed").is_err());
+        assert!(store.set_thread("session", None).is_err());
         assert_eq!(store.get().sessions[0].thread_id.as_deref(), Some("saved"));
+    }
+
+    #[test]
+    fn stale_save_does_not_restore_a_cleared_thread() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("workspace.json");
+        let store = WorkspaceStore::open(path.clone()).unwrap();
+        store.save(config_with_session()).unwrap();
+        store.set_thread("session", Some("saved")).unwrap();
+        let stale = store.get();
+
+        store.set_thread("session", None).unwrap();
+        store.save(stale).unwrap();
+        assert_eq!(
+            WorkspaceStore::open(path).unwrap().get().sessions[0].thread_id,
+            None
+        );
     }
 }

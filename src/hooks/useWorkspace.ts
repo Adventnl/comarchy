@@ -100,8 +100,10 @@ export function useWorkspace() {
         if (disposed) return;
         setStates((previous) => ({ ...previous, [id]: { ...state, running } }));
         if (state.threadId && current.current) {
+          const saved = state.savedThreadId;
+          if (!current.current.sessions.some((item) => item.id === id && item.threadId !== saved)) return;
           const next = { ...current.current, sessions: current.current.sessions.map((item) =>
-            item.id === id ? { ...item, threadId: state.threadId } : item) };
+            item.id === id ? { ...item, threadId: saved } : item) };
           current.current = next;
           setConfig(next);
         }
@@ -191,7 +193,7 @@ export function useWorkspace() {
         await changeCheckout(session, cwd, session.threadId);
         if (repo) void refreshTrees(repo);
       }
-      setStates((previous) => ({ ...previous, [session.id]: { status: 'idle', threadId: null, turnId: null, message: null, canCompose: false } }));
+      setStates((previous) => ({ ...previous, [session.id]: { status: 'idle', threadId: null, savedThreadId: null, turnId: null, message: null, canCompose: false } }));
       requested = true;
       setLaunches((previous) => ({ ...previous, [session.id]: { mode, threadId, fork, key: crypto.randomUUID() } }));
       focusTerminal(session.id);
@@ -203,7 +205,7 @@ export function useWorkspace() {
     starting.current.delete(id);
     if (error) {
       setStates((previous) => ({ ...previous, [id]: {
-        status: 'error', message: error, threadId: null, turnId: null, canCompose: false, running: false,
+        status: 'error', message: error, threadId: null, savedThreadId: null, turnId: null, canCompose: false, running: false,
       } }));
     }
   }
@@ -212,7 +214,8 @@ export function useWorkspace() {
     if (!workspace) return;
     try {
       if (threadId && !fork) {
-        const existing = current.current?.sessions.find((session) => session.threadId === threadId);
+        const existing = current.current?.sessions.find((session) =>
+          session.threadId === threadId || states[session.id]?.threadId === threadId);
         if (existing) {
           focusSession(existing.id);
           const running = launches[existing.id] && states[existing.id]?.running !== false

@@ -40,6 +40,7 @@ pub(crate) fn run() -> tauri::Result<()> {
             terminals::stop_terminal,
             commands::codex_send,
             commands::codex_history,
+            terminal_launch::codex_can_resume,
             commands::codex_inspect,
             checkout::git::repository_root,
             checkout::branches::checkout_branch,

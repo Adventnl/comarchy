@@ -14,18 +14,19 @@ interface PanelState {
   visible: boolean;
   terminalFocus?: number;
   composing: boolean;
+  codexPath: string;
   onLaunch: (mode: LaunchMode, threadId?: string | null) => void;
   onLaunchSettled: (message?: string) => void;
   onComposer: () => void;
 }
 
-export function useSessionPanel({ session, request, live, visible, terminalFocus, composing, onLaunch, onLaunchSettled, onComposer }: PanelState) {
+export function useSessionPanel({ session, request, live, visible, terminalFocus, composing, codexPath, onLaunch, onLaunchSettled, onComposer }: PanelState) {
   const [tab, setTab] = useState<Tab>('Terminal');
   const [branch, setBranch] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [readyKey, setReady] = useState<string>();
   const status = live?.status ?? 'idle';
-  const thread = live?.threadId ?? session.threadId;
+  const thread = live?.threadId ?? null;
   const id = session.id;
   const launchKey = request?.key;
   const launchMode = request?.mode;
@@ -74,6 +75,18 @@ export function useSessionPanel({ session, request, live, visible, terminalFocus
 
   const isStopped = !request || live?.running === false || status === 'disconnected';
   const hasFailed = !!error || (status === 'error' && !live?.canCompose);
+  const candidate = isStopped || error ? session.threadId : null;
+  const resumeKey = visible && candidate ? JSON.stringify([id, candidate, session.cwd, codexPath, launchKey]) : null;
+  const [resume, setResume] = useState<{ key: string; available: boolean }>();
+  useEffect(() => {
+    if (!resumeKey || !candidate) return;
+    let disposed = false;
+    const settle = (available: boolean) => { if (!disposed) setResume({ key: resumeKey, available }); };
+    void codexConnector.canResume(id, candidate).then(settle, () => settle(false));
+    return () => { disposed = true; };
+  }, [id, candidate, resumeKey]);
+  const checkingResume = !!resumeKey && resume?.key !== resumeKey;
+  const resumeThread = resumeKey && resume?.key === resumeKey && resume.available ? candidate : null;
   const processLabel = !isStopped && status === 'idle' && request?.mode !== 'codex'
     ? request?.mode === 'setup' ? 'Setup' : 'Shell'
     : statusLabel[status];
@@ -83,7 +96,7 @@ export function useSessionPanel({ session, request, live, visible, terminalFocus
   };
   const chooseComposer = () => { setTab('Terminal'); onComposer(); };
 
-  return { tab, setTab, branch, error, readyKey, status, thread, launchKey, connect, write, resize, report, start, isStopped, hasFailed, processLabel, editor, chooseComposer,
+  return { tab, setTab, branch, error, readyKey, status, thread, resumeThread, checkingResume, launchKey, connect, write, resize, report, start, isStopped, hasFailed, processLabel, editor, chooseComposer,
     send: (text: string, threadId: string) => codexConnector.send(id, text, threadId),
     clipboard: { read: desktopConnector.readClipboard, write: desktopConnector.writeClipboard },
   };

@@ -246,13 +246,15 @@ async def app_server(path, env):
             await process.wait()
 
 
-async def rpc(ws, method, params):
+async def rpc(ws, method, params, *, allow_error=False):
     token = str(uuid.uuid4())
     await ws.send(json.dumps({"method": method, "id": token, "params": params}))
     async with asyncio.timeout(15):
         while True:
             reply = json.loads(await ws.recv())
             if reply.get("id") == token and "method" not in reply:
+                if allow_error and "error" in reply:
+                    return None
                 check("result" in reply, f"{method}: {reply.get('error')}")
                 return reply["result"]
 
@@ -264,6 +266,12 @@ async def run(base, port):
         cwd.mkdir()
         subprocess.run(["git", "init", "--quiet", str(cwd)], check=True)
     env = configure(base, port, (a, b))
+
+    async with app_server(socket, env):
+        async with Terminal(a, env, base / "empty.sock", socket) as empty:
+            empty_id = await empty.ready()
+            check(not pathlib.Path(empty.thread["path"]).is_file(),
+                  "An empty TUI unexpectedly wrote a saved rollout")
 
     async with (
         app_server(socket, env),
@@ -278,6 +286,8 @@ async def run(base, port):
             "capabilities": {"experimentalApi": True},
         })
         await observer.send('{"method":"initialized"}')
+        check(await rpc(observer, "thread/read", {"threadId": empty_id}, allow_error=True) is None,
+              "An unused conversation was readable after App Server restart")
         start = await rpc(observer, "turn/start", {
             "threadId": a_id, "input": [{"type": "text", "text": A}],
         })
@@ -315,6 +325,10 @@ async def run(base, port):
         history = await rpc(observer, "thread/list", {"cwd": [str(a), str(b)], "limit": 20})
         check({thread["id"] for thread in history["data"]} == {a_id, b_id},
               "History did not contain the two saved conversations")
+        for thread_id in (a_id, b_id):
+            saved = await rpc(observer, "thread/read", {"threadId": thread_id})
+            check(saved["thread"]["id"] == thread_id and pathlib.Path(saved["thread"]["path"]).is_file(),
+                  "A conversation with turns did not have a saved rollout")
         await verify_question(observer, alpha, bravo, a_id)
         await verify_approval(observer, alpha, bravo, a_id)
 

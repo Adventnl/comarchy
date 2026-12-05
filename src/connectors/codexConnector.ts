@@ -3,6 +3,8 @@ import type { HistoryPage } from '../shared/types/history';
 import type { HistoryThread } from '../shared/types/workspace';
 
 export const codexConnector = {
+  canResume: (id: string, threadId: string) =>
+    invoke<boolean>('codex_can_resume', { id, threadId }),
   history: (cwds: string[], search: string | null, cursor: string | null) =>
     invoke<HistoryPage>('codex_history', { cwds, search, cursor }),
   inspect: (threadId: string) =>

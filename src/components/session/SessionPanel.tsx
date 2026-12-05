@@ -46,8 +46,8 @@ export function SessionPanel({ session, repo, request, live, preferences, active
   const composing = composer;
   const id = session.id;
   const tabButtons = useRef<Array<HTMLButtonElement | null>>([]);
-  const { tab, setTab, branch, error, readyKey, status, thread, launchKey, connect, write, resize, report, start, isStopped, hasFailed, processLabel, editor, chooseComposer, send, clipboard } =
-    useSessionPanel({ session, request, live, visible, terminalFocus, composing, onLaunch, onLaunchSettled, onComposer });
+  const { tab, setTab, branch, error, readyKey, status, thread, resumeThread, checkingResume, launchKey, connect, write, resize, report, start, isStopped, hasFailed, processLabel, editor, chooseComposer, send, clipboard } =
+    useSessionPanel({ session, request, live, visible, terminalFocus, composing, codexPath: preferences.codexPath, onLaunch, onLaunchSettled, onComposer });
 
   return <article className={'session-panel' + (active ? ' active' : '')} aria-label={session.name} onPointerDown={onFocus} onFocusCapture={onFocus}>
     <header className="session-header">
@@ -122,8 +122,8 @@ export function SessionPanel({ session, repo, request, live, preferences, active
         {(isStopped || hasFailed) && <div className={'launch-strip' + (!request ? ' launch-empty' : '')}>
           {hasFailed && <span className="error-text">{error || live?.message || 'Codex encountered an error.'}</span>}
           {(isStopped || !!error) && <>
-            <button className="primary" onClick={() => start('codex', thread)}><Play /> {thread ? 'Resume Codex' : 'Start Codex'}</button>
-            {thread && <button onClick={() => start('codex', null)}>New conversation</button>}
+            <button className="primary" disabled={checkingResume} onClick={() => start('codex', resumeThread)}><Play /> {checkingResume ? 'Checking history…' : resumeThread ? 'Resume Codex' : 'Start Codex'}</button>
+            {resumeThread && <button onClick={() => start('codex', null)}>New conversation</button>}
             <button onClick={() => start('shell')}><SquareTerminal /> Shell</button>
             {repo.settings.setupProgram && <button onClick={() => start('setup')}>Run setup</button>}
           </>}

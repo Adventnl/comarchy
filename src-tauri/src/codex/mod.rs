@@ -17,6 +17,17 @@ mod thread_state;
 
 #[cfg(unix)]
 pub(crate) use {manager::CodexManager, server::run_supervisor_if_requested};
+
+#[cfg(unix)]
+fn rollout_path(thread: &serde_json::Value) -> Option<&std::path::Path> {
+    thread["path"].as_str().map(std::path::Path::new)
+}
+
+#[cfg(unix)]
+fn has_saved_rollout(path: &std::path::Path) -> bool {
+    path.metadata()
+        .is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0)
+}
 #[cfg(not(unix))]
 mod fallback;
 #[cfg(not(unix))]

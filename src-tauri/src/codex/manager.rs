@@ -1,6 +1,8 @@
 use super::{
+    has_saved_rollout,
     protocol::{connect_rpc, rpc},
     relay::{interrupt, run_relay, Relay, Route},
+    rollout_path,
     server::Server,
     thread_state::ThreadState,
     HistoryPage, HistoryThread, Observe, Status,
@@ -9,7 +11,7 @@ use futures_util::future::join_all;
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 use tokio::net::UnixListener;
@@ -185,6 +187,26 @@ impl CodexManager {
                 thread.preview = preview;
             }
             Ok(thread)
+        })
+    }
+
+    pub fn saved_rollout(&self, executable: &Path, thread_id: &str) -> Option<PathBuf> {
+        let path = self
+            .with_server(executable, |server| Ok(server.path.clone()))
+            .ok()?;
+        tauri::async_runtime::block_on(async {
+            let mut connection = connect_rpc(&path).await.ok()?;
+            let result = rpc(
+                &mut connection,
+                "thread/read",
+                json!({ "threadId": thread_id }),
+            )
+            .await
+            .ok()?;
+            let thread = &result["thread"];
+            let rollout = rollout_path(thread)?;
+            (thread["id"] == thread_id && thread["ephemeral"] != true && has_saved_rollout(rollout))
+                .then(|| rollout.to_owned())
         })
     }
 

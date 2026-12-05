@@ -59,6 +59,7 @@ export type SessionStatus =
 export interface LiveState {
   status: SessionStatus;
   threadId: string | null;
+  savedThreadId: string | null;
   turnId: string | null;
   message: string | null;
   canCompose: boolean;

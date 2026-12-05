@@ -11,7 +11,11 @@ use crate::{
     workspace::{self, Preferences, RepositorySettings, WorkspaceStore},
 };
 use serde::Deserialize;
-use std::sync::{atomic::Ordering, Arc};
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    sync::{atomic::Ordering, Arc},
+};
 use tauri::{
     ipc::{Channel, InvokeBody, InvokeResponseBody, Request},
     AppHandle, Manager,
@@ -37,6 +41,26 @@ struct TerminalRequest {
     fork: bool,
     rows: u16,
     cols: u16,
+}
+
+#[tauri::command]
+pub(super) async fn codex_can_resume(app: AppHandle, id: String, thread_id: String) -> bool {
+    background(move || {
+        let store = app.state::<WorkspaceStore>();
+        let (cwd, settings, preferences) = store.read(|config| {
+            let (session, repository) = config.session_repository(&id)?;
+            Ok::<_, String>((
+                session.cwd.clone(),
+                repository.settings.clone(),
+                config.preferences.clone(),
+            ))
+        })?;
+        let env = workspace::environment(&settings, &cwd)?;
+        let program = installed_codex(&preferences.codex_path)?;
+        Ok(can_resume(&app, &program, &cwd, &env, &thread_id))
+    })
+    .await
+    .unwrap_or(false)
 }
 
 #[tauri::command]
@@ -171,11 +195,20 @@ fn prepare_launch(
     } else {
         checkout.protect_shell(&cwd)?
     };
-    let env = workspace::environment(&settings, &cwd)?
+    let env = workspace::environment(&settings, &cwd)?;
+    let (program, args) = request.command(&settings, &preferences)?;
+    if request.mode == Mode::Codex
+        && request
+            .thread_id
+            .as_deref()
+            .is_some_and(|thread| !can_resume(app, &program, &cwd, &env, thread))
+    {
+        return Err("Conversation unavailable. Start Codex or open Previous sessions.".into());
+    }
+    let env = env
         .into_iter()
         .map(|(key, value)| (key.into(), value.into()))
         .collect();
-    let (program, args) = request.command(&settings, &preferences)?;
     let launch = Launch {
         program,
         args,
@@ -185,6 +218,37 @@ fn prepare_launch(
         env,
     };
     Ok((launch, lease, preferences))
+}
+
+fn can_resume(
+    app: &AppHandle,
+    program: &Path,
+    cwd: &Path,
+    env: &BTreeMap<String, String>,
+    thread: &str,
+) -> bool {
+    if uuid::Uuid::parse_str(thread).is_err() {
+        return false;
+    }
+    let Some(rollout) = app.state::<CodexManager>().saved_rollout(program, thread) else {
+        return false;
+    };
+    // Standalone Codex can use a different history directory from the managed App Server.
+    let home_override = env
+        .get("CODEX_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            env.get("HOME")
+                .filter(|_| std::env::var_os("CODEX_HOME").is_none())
+                .map(|home| Path::new(home).join(".codex"))
+        });
+    home_override.is_none_or(|home| {
+        cwd.join(home).canonicalize().is_ok_and(|home| {
+            rollout
+                .canonicalize()
+                .is_ok_and(|path| path.starts_with(home))
+        })
+    })
 }
 
 impl TerminalRequest {

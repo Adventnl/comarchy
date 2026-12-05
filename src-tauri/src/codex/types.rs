@@ -23,6 +23,7 @@ pub enum Status {
 pub struct LiveState {
     pub status: Status,
     pub thread_id: Option<String>,
+    pub saved_thread_id: Option<String>,
     pub turn_id: Option<String>,
     pub message: Option<String>,
     pub can_compose: bool,

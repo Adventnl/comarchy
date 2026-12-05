@@ -1,5 +1,5 @@
 use super::{HistoryPage, HistoryThread, Observe};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub fn run_supervisor_if_requested() {}
 
@@ -31,5 +31,9 @@ impl CodexManager {
 
     pub fn inspect(&self, _: &Path, _: &str) -> Result<HistoryThread, String> {
         Err("Codex history is unavailable on this platform.".into())
+    }
+
+    pub fn saved_rollout(&self, _: &Path, _: &str) -> Option<PathBuf> {
+        None
     }
 }

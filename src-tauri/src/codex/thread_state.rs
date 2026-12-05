@@ -1,6 +1,6 @@
-use super::{LiveState, Status};
+use super::{has_saved_rollout, rollout_path, LiveState, Status};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::{collections::HashMap, path::PathBuf};
 
 #[derive(Default)]
 pub(super) struct ThreadState {
@@ -11,6 +11,7 @@ pub(super) struct ThreadState {
     pub(super) waiting: Option<Status>,
     pub(super) requests: HashMap<String, Status>,
     matches_checkout: bool,
+    rollout: Option<PathBuf>,
 }
 
 impl ThreadState {
@@ -24,6 +25,7 @@ impl ThreadState {
         *self = Self::default();
         self.matches_checkout = matches_checkout;
         self.thread_id = Some(id.to_owned());
+        self.rollout = rollout_path(thread).map(ToOwned::to_owned);
         self.read_status(&thread["status"]);
     }
 
@@ -40,6 +42,12 @@ impl ThreadState {
             return;
         }
         self.live.thread_id.clone_from(&self.thread_id);
+        // Codex can announce a rollout path before writing the first turn.
+        if self.live.saved_thread_id.is_none()
+            && self.rollout.as_deref().is_some_and(has_saved_rollout)
+        {
+            self.live.saved_thread_id.clone_from(&self.thread_id);
+        }
         self.live.turn_id.clone_from(&self.turn_id);
         self.live.status = if self
             .requests
@@ -154,6 +162,32 @@ impl ThreadState {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn reports_a_saved_id_only_after_codex_writes_the_rollout() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = directory.path().join("first.jsonl");
+        let mut state = ThreadState::default();
+        state.attach(&json!({"id":"first","path":first}), true);
+        state.refresh();
+        assert_eq!(state.live.thread_id.as_deref(), Some("first"));
+        assert_eq!(state.live.saved_thread_id, None);
+        assert!(state.live.can_compose);
+
+        std::fs::File::create(&first).unwrap();
+        state.refresh();
+        assert_eq!(state.live.saved_thread_id, None);
+
+        std::fs::write(&first, b"rollout").unwrap();
+        state.refresh();
+        assert_eq!(state.live.saved_thread_id.as_deref(), Some("first"));
+
+        let second = directory.path().join("second.jsonl");
+        state.attach(&json!({"id":"second","path":second}), true);
+        state.refresh();
+        assert_eq!(state.live.thread_id.as_deref(), Some("second"));
+        assert_eq!(state.live.saved_thread_id, None);
+    }
 
     #[test]
     fn routes_matching_turn_and_waiting_requests() {

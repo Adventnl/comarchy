@@ -56,8 +56,11 @@ pub(super) fn publish(app: &AppHandle, id: &str, token: &str, state: LiveState, 
     if session.state == state && running {
         return;
     }
-    if let Some(thread) = &state.thread_id {
-        if let Err(error) = app.state::<WorkspaceStore>().set_thread(id, thread) {
+    if state.thread_id.is_some() {
+        if let Err(error) = app
+            .state::<WorkspaceStore>()
+            .set_thread(id, state.saved_thread_id.as_deref())
+        {
             let _ = app.emit(
                 "workspace-error",
                 format!("Could not save the conversation ID: {error}"),
@@ -118,13 +121,14 @@ pub(super) fn terminal_exit(
     status: portable_pty::ExitStatus,
 ) {
     let manager = app.state::<Running>();
-    let (thread_id, turn_id) = {
+    let (thread_id, saved_thread_id, turn_id) = {
         let sessions = manager.sessions.lock().unwrap();
         let Some(session) = sessions.get(id).filter(|session| session.token == token) else {
             return;
         };
         (
             session.state.thread_id.clone(),
+            session.state.saved_thread_id.clone(),
             session.state.turn_id.clone(),
         )
     };
@@ -148,6 +152,7 @@ pub(super) fn terminal_exit(
         LiveState {
             status: state,
             thread_id,
+            saved_thread_id,
             turn_id,
             message,
             can_compose: false,
