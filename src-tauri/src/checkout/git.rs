@@ -50,6 +50,28 @@ pub(super) fn git(
     input: Option<&[u8]>,
     limit: usize,
 ) -> Result<GitOutput, String> {
+    run_git(
+        cwd,
+        args,
+        read_only,
+        input,
+        limit,
+        args.first() != Some(&"check-ignore"),
+    )
+}
+
+pub(super) fn clean_git(cwd: &Path, args: &[&str], read_only: bool) -> Result<GitOutput, String> {
+    run_git(cwd, args, read_only, None, MAX_GIT_OUTPUT, false)
+}
+
+fn run_git(
+    cwd: &Path,
+    args: &[&str],
+    read_only: bool,
+    input: Option<&[u8]>,
+    limit: usize,
+    literal: bool,
+) -> Result<GitOutput, String> {
     let mut command = system_tool("git");
     command.current_dir(cwd).arg("--no-pager");
     for key in [
@@ -67,7 +89,7 @@ pub(super) fn git(
     ] {
         command.env_remove(key);
     }
-    if args.first() != Some(&"check-ignore") {
+    if literal {
         command.arg("--literal-pathspecs");
     }
     command
@@ -116,7 +138,7 @@ pub(super) fn line_ending(value: &str) -> &str {
     value.strip_suffix('\n').unwrap_or(value)
 }
 
-pub(super) fn root_for(path: &Path) -> Result<PathBuf, String> {
+pub(crate) fn root_for(path: &Path) -> Result<PathBuf, String> {
     let result = read_git(path, &["rev-parse", "--show-toplevel"])?;
     let text = result.text();
     Path::new(line_ending(&text))
@@ -145,8 +167,8 @@ pub(super) fn index_lock(root: &Path) -> Result<PathBuf, String> {
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceFolder {
-    path: PathBuf,
-    plain_folder: bool,
+    pub(crate) path: PathBuf,
+    pub(crate) plain_folder: bool,
 }
 
 #[tauri::command]

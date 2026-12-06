@@ -41,6 +41,10 @@ fn read_preview(reader: impl Read, limit: usize) -> Result<Vec<u8>, String> {
 
 #[tauri::command]
 pub async fn checkout_preview_media(cwd: String, path: String) -> Result<Response, String> {
+    preview_media(cwd, path).await.map(Response::new)
+}
+
+pub(crate) async fn preview_media(cwd: String, path: String) -> Result<Vec<u8>, String> {
     background(move || {
         if !matches!(
             extension(&path).as_str(),
@@ -52,7 +56,7 @@ pub async fn checkout_preview_media(cwd: String, path: String) -> Result<Respons
         if bytes.len() > MAX_MEDIA {
             return Err("This file exceeds the 32 MB preview limit.".into());
         }
-        Ok(Response::new(bytes))
+        Ok(bytes)
     })
     .await
 }

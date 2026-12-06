@@ -137,11 +137,11 @@ impl PtyManager {
         Ok(())
     }
 
-    pub fn write(&self, id: &str, data: &str) -> Result<(), String> {
+    pub fn write(&self, id: &str, data: &[u8]) -> Result<(), String> {
         let session = self.session(id)?;
         let mut writer = session.writer.lock().unwrap();
         writer
-            .write_all(data.as_bytes())
+            .write_all(data)
             .and_then(|()| writer.flush())
             .map_err(|error| format!("Write terminal: {error}"))
     }

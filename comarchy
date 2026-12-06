@@ -1,0 +1,4 @@
+#!/usr/bin/ruby
+# frozen_string_literal: true
+
+exec(File.join(File.dirname(File.realpath(__FILE__)), 'launch.command'), '--cli', *ARGV)

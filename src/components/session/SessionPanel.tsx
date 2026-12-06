@@ -6,7 +6,7 @@ import { Composer } from './Composer';
 import { Explorer } from '../checkout/Explorer';
 import { SourceControl } from '../checkout/SourceControl';
 import { Presence } from '../motion/Presence';
-import type { LaunchMode, LaunchRequest, LiveState, Preferences, Repository, Session } from '../../shared/types/workspace';
+import type { LaunchMode, LaunchRequest, LiveState, Preferences, Repository, Session, Tab } from '../../shared/types/workspace';
 
 const tabs = [
   { title: 'Terminal', Icon: SquareTerminal },
@@ -21,16 +21,18 @@ export function StatusDot({ state }: { state: LiveState['status'] }) {
   return <span className={'status-dot status-' + state} aria-hidden="true" />;
 }
 
-export function SessionPanel({ session, repo, request, live, preferences, terminalFocus, visible, maximized, composer, onFocus, onMaximize, onMoveEarlier, onMoveLater, onClose, onLaunch, onLaunchSettled, onComposer, onSwitchBranch }: {
+export function SessionPanel({ session, repo, request, live, preferences, terminalFocus, requestedView, visible, maximized, composer, selected, onFocus, onMaximize, onMoveEarlier, onMoveLater, onClose, onLaunch, onLaunchSettled, onComposer, onSwitchBranch }: {
   session: Session;
   repo: Repository;
   request: LaunchRequest | undefined;
   live: LiveState | undefined;
   preferences: Preferences;
   terminalFocus?: number;
+  requestedView?: { tab: Tab };
   visible: boolean;
   maximized: boolean;
   composer: boolean;
+  selected: boolean;
   onFocus: () => void;
   onMaximize: () => void;
   onMoveEarlier?: () => void;
@@ -49,7 +51,7 @@ export function SessionPanel({ session, repo, request, live, preferences, termin
   const tabIndicator = useRef<HTMLSpanElement>(null);
   const composerTransition = useRef<HTMLDivElement>(null);
   const { tab, setTab, branch, error, readyKey, status, displayStatus, thread, resumeThread, checkingResume, launchKey, connect, write, resize, report, start, isStopped, hasFailed, processLabel, editor, chooseComposer, send, clipboard } =
-    useSessionPanel({ session, request, live, visible, plainFolder: repo.plainFolder, terminalFocus, composing, codexPath: preferences.codexPath, onLaunch, onLaunchSettled, onComposer });
+    useSessionPanel({ session, request, live, visible, plainFolder: repo.plainFolder, terminalFocus, requestedView, composing, codexPath: preferences.codexPath, onLaunch, onLaunchSettled, onComposer });
 
   const availableTabs = repo.plainFolder ? tabs.slice(0, 1) : tabs;
   const index = availableTabs.findIndex(({ title }) => title === tab);
@@ -74,8 +76,14 @@ export function SessionPanel({ session, repo, request, live, preferences, termin
     return () => watcher.disconnect();
   }, [index, repo.plainFolder]);
 
-  return <article className="session-panel" aria-label={session.name} onPointerDown={onFocus} onFocusCapture={onFocus}>
-    <header className="session-header">
+  return <article className="session-panel" data-selected={selected || undefined} aria-label={session.name} onPointerDown={onFocus} onFocusCapture={onFocus}>
+    <header className="session-header" tabIndex={0} aria-label={session.name + ' terminal header' + (selected ? ', selected' : '')}
+      onPointerDown={(event) => {
+        if (event.button === 0 && event.target instanceof Element && !event.target.closest('button')) {
+          event.preventDefault();
+          event.currentTarget.focus({ preventScroll: true });
+        }
+      }}>
       <div className="session-title">
         <div className="session-reorder" onBlur={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget)) setMoveMenu(false);

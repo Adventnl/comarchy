@@ -16,8 +16,17 @@ pub(super) fn workspace_load(store: State<'_, WorkspaceStore>) -> Config {
 }
 
 #[tauri::command]
-pub(super) async fn workspace_save(app: AppHandle, config: Config) -> Result<(), String> {
-    background(move || app.state::<WorkspaceStore>().save(config)).await
+pub(super) async fn workspace_save(app: AppHandle, config: Config) -> Result<Config, String> {
+    background(move || {
+        let running = app.state::<super::session_events::Running>();
+        let _operation = running.operations.lock().unwrap();
+        let store = app.state::<WorkspaceStore>();
+        store.save(config)?;
+        let config = store.get();
+        running.retain_sessions(&config);
+        Ok(config)
+    })
+    .await
 }
 
 #[tauri::command]

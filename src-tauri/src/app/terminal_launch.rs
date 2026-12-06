@@ -1,6 +1,7 @@
 #[cfg(target_os = "macos")]
 use super::session_events::Job;
 use super::session_events::{publish, terminal_exit, Running, RunningSession};
+use super::terminal_output::{TerminalInfo, TerminalOutput};
 use crate::{
     checkout::{self, CheckoutLease, CheckoutState},
     codex::{CodexManager, LiveState, Status},
@@ -12,20 +13,20 @@ use crate::{
     pty::{Launch, PtyManager},
     workspace::{self, Preferences, RepositorySettings, WorkspaceStore},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     path::Path,
-    sync::{atomic::Ordering, Arc},
+    sync::{atomic::Ordering, Arc, Mutex},
 };
 use tauri::{
     ipc::{Channel, InvokeBody, InvokeResponseBody, Request},
     AppHandle, Manager,
 };
 
-#[derive(Deserialize, Copy, Clone, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, Copy, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-enum Mode {
+pub(super) enum Mode {
     Codex,
     Shell,
     Setup,
@@ -35,14 +36,14 @@ const MAX_TERMINALS: usize = 6;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct TerminalRequest {
-    id: String,
-    token: String,
-    mode: Mode,
-    thread_id: Option<String>,
-    fork: bool,
-    rows: u16,
-    cols: u16,
+pub(super) struct TerminalRequest {
+    pub id: String,
+    pub token: String,
+    pub mode: Mode,
+    pub thread_id: Option<String>,
+    pub fork: bool,
+    pub rows: u16,
+    pub cols: u16,
 }
 
 #[tauri::command]
@@ -76,19 +77,50 @@ pub(super) async fn start_terminal(
     };
     let request = TerminalRequest::deserialize(body)
         .map_err(|error| format!("Invalid terminal launch request: {error}"))?;
-    background(move || launch_terminal(&app, request, on_data)).await
+    background(move || launch_terminal(&app, request, Some(on_data))).await
 }
 
-fn launch_terminal(
+#[tauri::command]
+pub(super) fn attach_terminal(
+    app: AppHandle,
+    id: String,
+    token: String,
+    on_data: Channel<InvokeResponseBody>,
+) -> Result<(), String> {
+    let output = app
+        .state::<Running>()
+        .output
+        .lock()
+        .unwrap()
+        .get(&id)
+        .cloned()
+        .ok_or("Terminal output is unavailable.")?;
+    let mut output = output.lock().unwrap();
+    if output.info.token != token {
+        return Err("This terminal has been replaced.".into());
+    }
+    output.attach(on_data)
+}
+
+pub(super) fn launch_terminal(
     app: &AppHandle,
     request: TerminalRequest,
-    on_data: Channel<InvokeResponseBody>,
+    on_data: Option<Channel<InvokeResponseBody>>,
 ) -> Result<(), String> {
     let running = app.state::<Running>();
     let _operation = running
         .operations
         .lock()
         .map_err(|error| error.to_string())?;
+    launch_locked(app, request, on_data)
+}
+
+pub(super) fn launch_locked(
+    app: &AppHandle,
+    request: TerminalRequest,
+    on_data: Option<Channel<InvokeResponseBody>>,
+) -> Result<(), String> {
+    let running = app.state::<Running>();
     let ptys = app.state::<PtyManager>();
     super::power::allow_work(app)?;
     check_launch(&running, &ptys, &request)?;
@@ -126,10 +158,26 @@ fn launch_terminal(
         }
     }
 
+    let output = Arc::new(Mutex::new(TerminalOutput::new(
+        TerminalInfo {
+            id: id.clone(),
+            token: token.clone(),
+            mode,
+        },
+        on_data,
+    )));
+    let buffer = output.clone();
+    let channel = Channel::new(move |body| {
+        if let InvokeResponseBody::Raw(bytes) = body {
+            buffer.lock().unwrap().push(bytes);
+        }
+        Ok(())
+    });
+    let previous_output = running.output.lock().unwrap().insert(id.clone(), output);
     let exit_app = app.clone();
     let exit_id = id.clone();
     let exit_token = token.clone();
-    if let Err(error) = ptys.start(token, launch, on_data, move |status| {
+    if let Err(error) = ptys.start(token, launch, channel, move |status| {
         if exit_app
             .state::<Running>()
             .receives_updates(&exit_id, &exit_token)
@@ -145,6 +193,12 @@ fn launch_terminal(
             .map_err(|error| error.to_string())?
             .remove(&id);
         app.state::<CodexManager>().close(&id);
+        let mut outputs = running.output.lock().unwrap();
+        if let Some(previous) = previous_output {
+            outputs.insert(id, previous);
+        } else {
+            outputs.remove(&id);
+        }
         return Err(error);
     }
     Ok(())

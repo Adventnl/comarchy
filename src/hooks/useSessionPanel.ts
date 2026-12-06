@@ -14,6 +14,7 @@ interface PanelState {
   visible: boolean;
   plainFolder?: boolean;
   terminalFocus?: number;
+  requestedView?: { tab: Tab };
   composing: boolean;
   codexPath: string;
   onLaunch: (mode: LaunchMode, threadId?: string | null) => void;
@@ -21,7 +22,7 @@ interface PanelState {
   onComposer: () => void;
 }
 
-export function useSessionPanel({ session, request, live, visible, plainFolder, terminalFocus, composing, codexPath, onLaunch, onLaunchSettled, onComposer }: PanelState) {
+export function useSessionPanel({ session, request, live, visible, plainFolder, terminalFocus, requestedView, composing, codexPath, onLaunch, onLaunchSettled, onComposer }: PanelState) {
   const [tab, setTab] = useState<Tab>('Terminal');
   const [branch, setBranch] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -34,9 +35,11 @@ export function useSessionPanel({ session, request, live, visible, plainFolder, 
   const launchMode = request?.mode;
   const launchThread = request?.threadId;
   const shouldFork = request?.fork;
+  const attach = request?.attach;
 
   useEffect(() => { if (composing) setTab('Terminal'); }, [composing]);
   useEffect(() => { if (terminalFocus !== undefined) setTab('Terminal'); }, [terminalFocus]);
+  useEffect(() => { if (requestedView) setTab(requestedView.tab); }, [requestedView]);
 
   useEffect(() => {
     if (!visible || plainFolder) return;
@@ -56,7 +59,12 @@ export function useSessionPanel({ session, request, live, visible, plainFolder, 
   const connect = useCallback((rows: number, cols: number, onData: (data: ArrayBuffer) => void) => {
     if (!launchKey || !launchMode) return Promise.reject(new Error('Start a terminal first.'));
     setError('');
-    return terminalConnector.start(id, launchKey, launchMode, launchThread ?? null, shouldFork ?? false, rows, cols, onData)
+    const connection = attach
+      ? terminalConnector.attach(id, launchKey, onData).then(() => {
+        if (live?.running) return terminalConnector.resize(launchKey, rows, cols).catch(() => undefined);
+      })
+      : terminalConnector.start(id, launchKey, launchMode, launchThread ?? null, shouldFork ?? false, rows, cols, onData);
+    return connection
       .then(() => {
         setReady(launchKey);
         onLaunchSettled();
@@ -64,7 +72,7 @@ export function useSessionPanel({ session, request, live, visible, plainFolder, 
         onLaunchSettled(String(reason));
         throw reason;
       });
-  }, [id, launchKey, launchMode, launchThread, shouldFork, onLaunchSettled]);
+  }, [id, launchKey, launchMode, launchThread, shouldFork, attach, live?.running, onLaunchSettled]);
 
   const write = useCallback((data: string) => launchKey ? terminalConnector.write(launchKey, data) : Promise.reject(new Error('Start a terminal first.')), [launchKey]);
   const resize = useCallback((rows: number, cols: number) => launchKey ? terminalConnector.resize(launchKey, rows, cols) : Promise.reject(new Error('Start a terminal first.')), [launchKey]);

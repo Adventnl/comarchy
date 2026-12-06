@@ -351,7 +351,7 @@ mod tests {
         let idle = || ptys.shell_idle("shell", &shell_processes().unwrap());
         wait_for("READY");
         assert_eq!(idle(), Some(true));
-        ptys.write("shell", "go\n").unwrap();
+        ptys.write("shell", b"go\n").unwrap();
         wait_for("RUNNING");
         assert_eq!(idle(), Some(false));
         ptys.stop("shell").unwrap();

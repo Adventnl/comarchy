@@ -19,6 +19,7 @@ impl WorkspaceStore {
                 let mut persisted: Config = serde_json::from_slice(&bytes)
                     .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
                 persisted.sessions.clear();
+                persisted.revision = 0;
                 persisted
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Config::default(),
@@ -40,6 +41,9 @@ impl WorkspaceStore {
 
     pub fn save(&self, mut next: Config) -> Result<(), String> {
         let mut current = self.config.lock().unwrap();
+        if next.revision != current.revision {
+            return Err("The workspace changed. Try the action again.".into());
+        }
         let mut threads = HashMap::with_capacity(current.sessions.len());
         for session in &current.sessions {
             threads
@@ -55,10 +59,27 @@ impl WorkspaceStore {
                 session.thread_id.clone_from(thread);
             }
         }
-        // Live sessions are shared with the frontend through IPC and belong to this process.
+        self.commit(&mut current, next)
+    }
+
+    pub fn edit<T>(
+        &self,
+        edit: impl FnOnce(&mut Config) -> Result<T, String>,
+    ) -> Result<(Config, T), String> {
+        let mut current = self.config.lock().unwrap();
+        let mut next = current.clone();
+        let response = edit(&mut next)?;
+        self.commit(&mut current, next)?;
+        Ok((current.clone(), response))
+    }
+
+    fn commit(&self, current: &mut Config, mut next: Config) -> Result<(), String> {
+        let revision = current.revision + 1;
         let sessions = std::mem::take(&mut next.sessions);
+        next.revision = 0;
         self.persist(&next)?;
         next.sessions = sessions;
+        next.revision = revision;
         *current = next;
         Ok(())
     }
@@ -113,6 +134,7 @@ mod tests {
         let store = WorkspaceStore::open(path).unwrap();
         let mut stale = config_with_session();
         store.save(stale.clone()).unwrap();
+        stale.revision += 1;
         store.set_thread("session", Some("active-thread"));
         store.save(stale.clone()).unwrap();
         assert_eq!(
@@ -120,9 +142,25 @@ mod tests {
             Some("active-thread")
         );
 
+        stale.revision += 1;
         stale.sessions[0].cwd = "/another-checkout".into();
         store.save(stale).unwrap();
         assert_eq!(store.get().sessions[0].thread_id, None);
+    }
+
+    #[test]
+    fn stale_desktop_save_cannot_replace_a_cli_change() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = WorkspaceStore::open(directory.path().join("workspace.json")).unwrap();
+        let stale = store.get();
+        store
+            .edit(|config| {
+                config.sidebar_hidden = true;
+                Ok(())
+            })
+            .unwrap();
+        assert!(store.save(stale).is_err());
+        assert!(store.get().sidebar_hidden);
     }
 
     #[test]

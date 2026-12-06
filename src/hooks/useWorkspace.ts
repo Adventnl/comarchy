@@ -6,7 +6,7 @@ import { workspaceConnector } from '../connectors/workspaceConnector';
 import { useEffect, useRef, useState } from 'react';
 import { blankSettings } from '../shared/utils/workspace';
 import { fileName } from '../shared/utils/files';
-import type { Config, LaunchMode, LaunchRequest, LiveState, Repository, Session, WorkspaceFolder, Worktree } from '../shared/types/workspace';
+import type { Config, LaunchMode, LaunchRequest, LiveState, Repository, Session, Tab, TerminalSnapshot, WorkspaceFolder, Worktree } from '../shared/types/workspace';
 
 const isMac = /Mac/.test(navigator.platform);
 
@@ -36,10 +36,16 @@ export function useWorkspace() {
   const folderBusy = useRef(false);
   const [folderOperation, setFolderOperation] = useState<'choosing' | 'cloning'>();
   const closeRequests = useRef(0);
+  const closingBatch = useRef(false);
+  const removing = useRef(false);
+  const [removingRepositories, setRemovingRepositories] = useState(false);
+  const [terminalSelection, setTerminalSelection] = useState<{ workspaceId: string; ids: string[] }>();
   const [terminalFocus, setTerminalFocus] = useState<{ id: string; request: number }>();
+  const [sessionViews, setSessionViews] = useState<Record<string, { tab: Tab }>>({});
   const [maximized, setMaximized] = useState<string | null>(null);
   const [composing, setComposing] = useState<string | null>(null);
   const [launches, setLaunches] = useState<Record<string, LaunchRequest>>({});
+  const generations = useRef(new Map<string, string>());
   const [states, setStates] = useState<Record<string, LiveState>>({});
   const treeRequests = useRef(new Map<string, symbol>());
   const [trees, setTrees] = useState<Record<string, Worktree[]>>({});
@@ -55,6 +61,8 @@ export function useWorkspace() {
   const recent = config && !visible.length ? recentRepositories(config) : [];
   const selected = visible.find((session) => session.id === focus) ?? visible[0];
   const selectedRepo = workspace?.repositories.find((repo) => repo.id === selected?.repoId) ?? workspace?.repositories[0];
+  const selectedTerminals = terminalSelection?.workspaceId === workspace?.id
+    ? visible.filter((session) => terminalSelection?.ids.includes(session.id)) : [];
 
   function update(edit: (previous: Config) => Config) {
     const task = save(edit, () => current.current, (next) => {
@@ -89,16 +97,53 @@ export function useWorkspace() {
 
   useEffect(() => {
     let disposed = false;
-    void workspaceConnector.load().then((loaded) => {
-      if (disposed) return;
+    let presentationRevision = 0;
+    const load = (loaded: Config) => {
+      if (disposed || (current.current && current.current.revision >= loaded.revision)) return;
       const restored = { ...loaded, activeWorkspace: activeWorkspace(loaded)?.id ?? '' };
       current.current = restored;
       setConfig(restored);
-    }).catch((reason) => setError(String(reason)));
+      const ids = new Set(loaded.sessions.map(({ id }) => id));
+      for (const id of generations.current.keys()) {
+        if (!ids.has(id)) generations.current.delete(id);
+      }
+      setLaunches((previous) => Object.fromEntries(Object.entries(previous).filter(([id]) => ids.has(id))));
+      setStates((previous) => Object.fromEntries(Object.entries(previous).filter(([id]) => ids.has(id))));
+      setSessionViews((previous) => Object.fromEntries(Object.entries(previous).filter(([id]) => ids.has(id))));
+    };
+    const attach = ({ id, token, mode, state, running }: TerminalSnapshot, initial = false) => {
+      if (disposed) return;
+      if (initial && generations.current.has(id)) return;
+      generations.current.set(id, token);
+      setLaunches((previous) => initial && previous[id] ? previous : {
+        ...previous, [id]: { mode, key: token, threadId: null, fork: false, attach: true },
+      });
+      setStates((previous) => initial && previous[id] ? previous : { ...previous, [id]: { ...state, running } });
+    };
 
     const listeners = [
-      workspaceConnector.onSessionState(({ id, state, running }) => {
+      workspaceConnector.onChange(load),
+      workspaceConnector.onTerminalStarted((terminal) => attach(terminal)),
+      workspaceConnector.onPresentation(({ id, action, tab, revision }) => {
+        if (disposed || revision <= presentationRevision) return;
+        presentationRevision = revision;
+        if (action === 'session select') {
+          setFocus(id);
+          setMaximized((previous) => previous === id ? previous : null);
+          setTerminalFocus((previous) => ({ id, request: (previous?.request ?? 0) + 1 }));
+        }
+        if (action === 'session maximize') { setFocus(id); setMaximized(id); }
+        if (action === 'session restore') setMaximized(null);
+        if (tab) {
+          setFocus(id);
+          setMaximized((previous) => previous === id ? previous : null);
+          setSessionViews((previous) => ({ ...previous, [id]: { tab } }));
+        }
+      }),
+      workspaceConnector.onSessionState(({ id, token, state, running }) => {
         if (disposed) return;
+        const generation = generations.current.get(id);
+        if (generation && generation !== token) return;
         setStates((previous) => ({ ...previous, [id]: { ...state, running } }));
         if (state.threadId && current.current) {
           const saved = state.savedThreadId;
@@ -111,6 +156,19 @@ export function useWorkspace() {
       }),
       workspaceConnector.onFocus((id) => { if (!disposed) focusTerminal(id); }),
     ];
+    void Promise.all(listeners)
+      .then(() => Promise.all([workspaceConnector.load(), workspaceConnector.terminals(), workspaceConnector.presentation()] as const))
+      .then(([loaded, terminals, presentation]) => {
+        if (disposed) return;
+        load(loaded);
+        for (const terminal of terminals) attach(terminal, true);
+        if (presentation.revision <= presentationRevision) return;
+        presentationRevision = presentation.revision;
+        setFocus(presentation.focused);
+        setMaximized(presentation.maximized);
+        setSessionViews(Object.fromEntries(Object.entries(presentation.views).map(([id, tab]) => [id, { tab }])));
+      })
+      .catch((reason) => { if (!disposed) setError(String(reason)); });
     for (const listener of listeners) {
       void listener.catch((reason) => { if (!disposed) setError(String(reason)); });
     }
@@ -237,7 +295,9 @@ export function useWorkspace() {
       if (launches[session.id]) await terminalConnector.stop(session.id);
       setStates((previous) => ({ ...previous, [session.id]: { status: 'idle', threadId: null, savedThreadId: null, turnId: null, message: null, canCompose: false } }));
       requested = true;
-      setLaunches((previous) => ({ ...previous, [session.id]: { mode, threadId, fork, key: crypto.randomUUID() } }));
+      const key = crypto.randomUUID();
+      generations.current.set(session.id, key);
+      setLaunches((previous) => ({ ...previous, [session.id]: { mode, threadId, fork, key } }));
       focusTerminal(session.id);
     } catch (reason) { setError(String(reason)); }
     finally { if (!requested) starting.current.delete(session.id); }
@@ -315,9 +375,10 @@ export function useWorkspace() {
         if (!confirmed) return false;
         await terminalConnector.stop(session.id);
       }
-      await update((previous) => ({ ...previous, sessions: previous.sessions.filter((item) => item.id !== session.id) }));
       setLaunches((previous) => { const next = { ...previous }; delete next[session.id]; return next; });
       setStates((previous) => { const next = { ...previous }; delete next[session.id]; return next; });
+      generations.current.delete(session.id);
+      await update((previous) => ({ ...previous, sessions: previous.sessions.filter((item) => item.id !== session.id) }));
       setMaximized((value) => value === session.id ? null : value);
       setComposing((value) => value === session.id ? null : value);
       if (nextTerminal && current.current?.activeWorkspace === session.workspaceId) focusTerminal(nextTerminal);
@@ -327,6 +388,36 @@ export function useWorkspace() {
       return false;
     }
     finally { starting.current.delete(session.id); }
+  }
+
+  async function removeRepositories(ids: string[]) {
+    if (!workspace || !ids.length || removing.current || closingBatch.current || closeRequests.current) return false;
+    const workspaceId = workspace.id;
+    const targets = new Set(ids);
+    const assigned = (session: Session) => session.workspaceId === workspaceId && targets.has(session.repoId);
+    removing.current = true;
+    setRemovingRepositories(true);
+    try {
+      for (const session of current.current?.sessions.filter(assigned) ?? []) {
+        if (!await closeSession(session)) return false;
+      }
+      await update((previous) => {
+        if (previous.sessions.some(assigned)) throw new Error('Close the remaining terminals and try removing these folders again.');
+        return {
+          ...previous,
+          workspaces: previous.workspaces.map((item) => item.id === workspaceId
+            ? { ...item, repositories: item.repositories.filter((repo) => !targets.has(repo.id)) } : item),
+        };
+      });
+      setRepoMenu((id) => id && targets.has(id) ? null : id);
+      return true;
+    } catch (reason) {
+      setError(String(reason));
+      return false;
+    } finally {
+      removing.current = false;
+      setRemovingRepositories(false);
+    }
   }
 
   async function removeWorktree(repo: Repository, tree: Worktree) {
@@ -396,6 +487,17 @@ export function useWorkspace() {
   }
 
   useEffect(() => {
+    async function closeTerminals(sessions: Session[]) {
+      closingBatch.current = true;
+      try {
+        for (const session of sessions) {
+          if (!await closeSession(session)) break;
+        }
+      } finally {
+        closingBatch.current = false;
+      }
+    }
+
     async function closeSelectedTerminal(session: Session) {
       const { workspaceId } = session;
       let id = session.id;
@@ -417,8 +519,21 @@ export function useWorkspace() {
 
     function shortcuts(event: KeyboardEvent) {
       const primary = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+      const control = event.ctrlKey && !event.metaKey;
       const key = event.key.toLowerCase();
-      if (primary && !event.altKey && !event.shiftKey && !event.isComposing && key === 't') {
+      const target = event.target instanceof Element ? event.target : null;
+      const header = target?.closest('.session-header');
+      const editing = target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), .terminal-area');
+      if (event.isComposing) return;
+      if (!overlay && header && !event.altKey && !event.shiftKey && (primary || control) && key === 'a' && workspace) {
+        event.preventDefault();
+        if (!event.repeat) setTerminalSelection({ workspaceId: workspace.id, ids: visible.map(({ id }) => id) });
+        return;
+      }
+      if (!overlay && selectedTerminals.length && key === 'escape' && header) {
+        clearTerminalSelection();
+      }
+      if (primary && !event.altKey && !event.shiftKey && key === 't') {
         event.preventDefault();
         event.stopPropagation();
         if (!event.repeat && selected && selectedRepo && !overlay && !starting.current.has(selected.id)) {
@@ -426,11 +541,17 @@ export function useWorkspace() {
         }
         return;
       }
-      const close = primary || (isMac && event.ctrlKey && !event.metaKey);
-      if (close && !event.altKey && !event.shiftKey && !event.isComposing && key === 'w') {
+      if (key === 'w' && !event.altKey && ((event.shiftKey && primary)
+        || (!event.shiftKey && (primary || control) && (!control || !editing)))) {
         event.preventDefault();
         event.stopPropagation();
-        if (event.repeat || !selected || overlay || closeRequests.current >= visible.length) return;
+        if (event.repeat || !selected || overlay || closingBatch.current || removing.current) return;
+        const batch = event.shiftKey ? visible : header ? selectedTerminals : [];
+        if (batch.length) {
+          if (!closeRequests.current) void closeTerminals(batch);
+          return;
+        }
+        if (closeRequests.current >= visible.length) return;
         closeRequests.current += 1;
         if (closeRequests.current === 1) void closeSelectedTerminal(selected);
         return;
@@ -448,6 +569,10 @@ export function useWorkspace() {
     window.addEventListener('keydown', shortcuts, true);
     return () => window.removeEventListener('keydown', shortcuts, true);
   });
+
+  function clearTerminalSelection() {
+    setTerminalSelection(undefined);
+  }
 
   function reorderSession(source: string, target: string) {
     void update((previous) => {
@@ -479,5 +604,5 @@ export function useWorkspace() {
     }
   }
 
-  return { config, folderOperation, cloneRepository, focusSession, focusTerminal, setMaximized, maximized, composing, launches, states, trees, overlay, setOverlay, repoMenu, setRepoMenu, error, setError, width, workspaceSurface, workspace, groups, visible, recent, selected, selectedRepo, update, refreshTrees, openOverlay, openFolder, editRepo, launch, addSession, closeSession, removeWorktree, switchBranch, moveSession, toggleComposer, terminalFocus, finishLaunch, reorderSession };
+  return { config, folderOperation, cloneRepository, focusSession, focusTerminal, setMaximized, maximized, composing, launches, states, trees, overlay, setOverlay, repoMenu, setRepoMenu, error, setError, width, workspaceSurface, workspace, groups, visible, recent, selected, selectedRepo, selectedTerminals, clearTerminalSelection, update, refreshTrees, openOverlay, openFolder, editRepo, launch, addSession, closeSession, removeRepositories, removingRepositories, removeWorktree, switchBranch, moveSession, toggleComposer, terminalFocus, sessionViews, finishLaunch, reorderSession };
 }

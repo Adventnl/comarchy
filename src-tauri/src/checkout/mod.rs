@@ -1,5 +1,6 @@
 pub(crate) mod actions;
 pub(crate) mod branches;
+pub(crate) mod clean;
 pub(crate) mod explorer;
 pub(crate) mod git;
 mod paths;

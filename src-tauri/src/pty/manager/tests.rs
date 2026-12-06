@@ -84,7 +84,7 @@ fn six_terminals_keep_input_output_and_exit_isolated() {
             .resize(id, 30 + slot as u16, 75 + slot as u16)
             .unwrap();
         manager
-            .write(id, &format!("中文-{slot}\r🌱-{slot}\r"))
+            .write(id, format!("中文-{slot}\r🌱-{slot}\r").as_bytes())
             .unwrap();
     }
     for (slot, (_, cwd, rx)) in output.iter().enumerate() {
@@ -188,7 +188,7 @@ fn foreground_command_tracks_the_interactive_shell() {
 
     await_text(&output, "READY");
     assert!(!manager.foreground_command("shell"));
-    manager.write("shell", "go\n").unwrap();
+    manager.write("shell", b"go\n").unwrap();
     let deadline = Instant::now() + TEST_TIMEOUT;
     while !manager.foreground_command("shell") {
         assert!(

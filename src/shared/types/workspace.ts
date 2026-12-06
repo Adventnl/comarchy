@@ -50,6 +50,7 @@ export interface Preferences {
 }
 
 export interface Config {
+  revision: number;
   workspaces: Workspace[];
   sessions: Session[];
   activeWorkspace: string;
@@ -81,6 +82,22 @@ export interface LaunchRequest {
   threadId: string | null;
   fork: boolean;
   key: string;
+  attach?: boolean;
+}
+
+export interface Presentation {
+  revision: number;
+  focused: string | null;
+  maximized: string | null;
+  views: Record<string, Tab>;
+}
+
+export interface TerminalSnapshot {
+  id: string;
+  token: string;
+  mode: LaunchMode;
+  running: boolean;
+  state: LiveState;
 }
 
 export interface Worktree {

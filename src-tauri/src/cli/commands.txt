@@ -1,0 +1,81 @@
+app status | Inspect the running app
+app show | Show the desktop window
+app hide | Hide the desktop window
+app quit --force:bool | Quit and stop all terminals
+workspace list | List workspaces and their IDs
+workspace show --workspace | Read one workspace
+workspace create name | Create and select a workspace
+workspace select workspace | Select a workspace
+workspace rename workspace name | Rename a workspace
+workspace remove workspace --force:bool | Remove a workspace and close its sessions
+repo list --workspace | List registered folders
+repo add +paths:path --workspace --open:bool | Register local folders
+repo clone +urls --parent:path --workspace --open:bool | Clone GitHub repositories and register them
+repo remove +repos --workspace --force:bool | Remove folders and close their sessions
+repo expand repo --workspace | Expand a folder row
+repo collapse repo --workspace | Collapse a folder row
+repo settings repo --workspace --patch:json | Read or update repository settings
+repo clean repo --workspace --all:bool --apply:bool | Preview or clean a registered Git checkout
+session list --workspace | List sessions across workspaces
+session status id | Read a session and its terminal state
+session new repo --workspace --cwd:path --name --mode --thread --fork:bool --stopped:bool --rows:num --cols:num | Create a session and start Codex, a shell, or setup
+session select id | Focus a session and select its workspace
+session close *ids --all:bool --workspace --force:bool | Close named sessions or all in a workspace
+session move id cwd:path --force:bool | Move a session to another checkout
+session reorder id target | Move a session or repository group to another position
+session maximize id | Maximize a session
+session restore id | Restore the session grid
+session view id tab | Select terminal, explorer, source-control, or branches
+terminal list | List terminal generations and status
+terminal start id --mode --thread --fork:bool --rows:num --cols:num | Start a terminal in an existing session
+terminal stop id --force:bool | Stop a terminal and keep its session
+terminal write id ?text --stdin:stdin --bytes:json --generation | Send terminal input, including key sequences
+terminal attach id --generation | Attach this terminal, then press Ctrl+] to detach
+terminal resize id rows:num cols:num --generation | Set terminal size
+terminal read id --cursor:num --generation --raw:local --follow:local | Read retained terminal bytes or follow output
+terminal foreground id --generation | Check for a foreground subprocess
+codex send id ?text --stdin:stdin --thread | Send a structured prompt
+codex history --cwd:paths --query --cursor | List Codex conversations
+codex inspect thread | Read a conversation summary
+codex can-resume id thread | Check if a conversation can be resumed in a session
+codex editor id --generation | Open Codex's native prompt editor
+shutdown status | Read idle shutdown status
+shutdown on | Arm macOS shutdown when idle
+shutdown off | Cancel idle shutdown
+settings show | Read application preferences
+settings update patch:json | Update application preferences
+layout show | Read the grid and sidebar settings
+layout set --layout --sidebar-hidden:boolval --split:json | Update the grid or sidebar
+clipboard read | Read text from the macOS clipboard
+clipboard write ?text --stdin:stdin | Write text to the macOS clipboard
+clean ?cwd:path --all:bool --apply:bool | Preview or delete untracked checkout files
+git status --cwd:path | Read checkout changes and branch status
+git stage path --cwd:path --old-path | Stage a file
+git unstage path --cwd:path --old-path | Unstage a file
+git stage-all --cwd:path | Stage all changes
+git unstage-all --cwd:path | Unstage all changes
+git discard path --cwd:path --untracked:bool --yes:bool | Discard changes to a file
+git diff path --cwd:path --old-path --staged:bool --untracked:bool | Read a file diff
+git commit message --cwd:path | Commit staged changes
+git fetch --cwd:path | Fetch from the remote
+git pull --cwd:path --yes:bool | Fast-forward the checkout
+git push --cwd:path | Push the current branch
+git stash --cwd:path --message --yes:bool | Stash tracked and untracked changes
+git stash-pop --cwd:path --yes:bool | Apply and drop the latest stash
+git history --cwd:path | Read Git history
+git compare branch --cwd:path | Compare the checkout with a branch
+branch current --cwd:path | Show the current branch
+branch list --cwd:path --query --offset:num | List local and remote branches
+branch fetch --cwd:path | Fetch and refresh origin branches
+branch create branch --cwd:path | Create a local branch
+branch switch branch --cwd:path --session --force:bool | Switch branches and optionally update a session
+branch merge branch base --cwd:path --name --yes:bool | Commit, push, open a pull request, and merge on GitHub
+worktree list --cwd:path --dirty:bool | List worktrees
+worktree create path:path branch --cwd:path --base | Create a worktree and branch
+worktree remove path:path --cwd:path --force:bool --yes:bool | Remove a linked worktree
+files tree ?directory --cwd:path --hidden:bool --ignored:bool | List a checkout directory
+files search query --cwd:path --hidden:bool --ignored:bool | Search checkout paths
+files preview path --cwd:path | Read a text or document preview
+files media path --cwd:path --raw:local | Read inline media bytes
+files reveal path --cwd:path | Reveal a checkout file in Finder
+files watch --cwd:path --timeout:num | Wait for one checkout change

@@ -12,6 +12,8 @@
   "app": {
     "windows": [{
       "label": "main",
+      "create": false,
+      "visible": false,
       "title": "Comarchy",
       "titleBarStyle": "Overlay",
       "hiddenTitle": true,
