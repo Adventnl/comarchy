@@ -1,11 +1,14 @@
 use crate::{
     codex::{LiveState, Status},
-    workspace::WorkspaceStore,
+    workspace::{Config, WorkspaceStore},
 };
 use serde::Serialize;
 use std::{
     collections::HashMap,
-    sync::{atomic::AtomicBool, Mutex},
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Mutex, RwLock,
+    },
 };
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
@@ -13,12 +16,60 @@ use tauri_plugin_notification::NotificationExt;
 #[derive(Default)]
 pub(super) struct Running {
     pub(super) operations: Mutex<()>,
+    pub(super) input: RwLock<()>,
+    pub(super) activity: AtomicU64,
     pub(super) sessions: Mutex<HashMap<String, RunningSession>>,
+    pub(super) output:
+        Mutex<HashMap<String, std::sync::Arc<Mutex<super::terminal_output::TerminalOutput>>>>,
+    pub(super) presentation: Mutex<Presentation>,
     pub(super) confirming_quit: AtomicBool,
     pub(super) quit: AtomicBool,
 }
 
+#[derive(Clone, Default, Serialize)]
+pub(super) struct Presentation {
+    pub revision: u64,
+    pub focused: Option<String>,
+    pub maximized: Option<String>,
+    pub views: HashMap<String, String>,
+}
+
 impl Running {
+    pub(super) fn set_exit(&self, id: &str, token: &str, state: &LiveState) {
+        if let Some(output) = self.output.lock().unwrap().get(id) {
+            let mut output = output.lock().unwrap();
+            if output.info.token == token {
+                output.final_state = Some(state.clone());
+            }
+        }
+    }
+
+    pub(super) fn retain_sessions(&self, app: &AppHandle, config: &Config) {
+        app.state::<super::program_output::Programs>()
+            .retain_sessions(config);
+        self.output.lock().unwrap().retain(|id, _| {
+            id == super::terminal_launch::AGENT_ID
+                || config.sessions.iter().any(|session| &session.id == id)
+        });
+        let mut presentation = self.presentation.lock().unwrap();
+        let contains = |id: &str| config.sessions.iter().any(|session| session.id == id);
+        presentation.views.retain(|id, _| contains(id));
+        if presentation
+            .focused
+            .as_deref()
+            .is_some_and(|id| !contains(id))
+        {
+            presentation.focused = None;
+        }
+        if presentation
+            .maximized
+            .as_deref()
+            .is_some_and(|id| !contains(id))
+        {
+            presentation.maximized = None;
+        }
+    }
+
     pub(super) fn receives_updates(&self, id: &str, token: &str) -> bool {
         self.sessions.lock().is_ok_and(|sessions| {
             sessions
@@ -28,17 +79,28 @@ impl Running {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[derive(Clone, Copy)]
+pub(super) enum Job {
+    Codex,
+    Shell,
+    Setup,
+}
+
 pub(super) struct RunningSession {
+    #[cfg(target_os = "macos")]
+    pub(super) job: Job,
     pub(super) token: String,
     pub(super) state: LiveState,
     pub(super) closing: bool,
 }
 
 #[derive(Clone, Serialize)]
-struct SessionEvent {
-    id: String,
-    state: LiveState,
-    running: bool,
+pub(super) struct SessionEvent {
+    pub id: String,
+    pub token: String,
+    pub state: LiveState,
+    pub running: bool,
 }
 
 pub(super) fn publish(app: &AppHandle, id: &str, token: &str, state: LiveState, running: bool) {
@@ -62,11 +124,18 @@ pub(super) fn publish(app: &AppHandle, id: &str, token: &str, state: LiveState, 
     }
     let changed = session.state.status != state.status || session.state.turn_id != state.turn_id;
     let status = state.status;
+    if changed || !running {
+        manager.activity.fetch_add(1, Ordering::Relaxed);
+    }
     session.state = state.clone();
+    if !running {
+        manager.set_exit(id, token, &state);
+    }
     let _ = app.emit(
         "session-state",
         SessionEvent {
             id: id.into(),
+            token: token.into(),
             state,
             running,
         },

@@ -76,6 +76,8 @@ impl PtyManager {
         #[cfg(unix)]
         let (exit_reader, exit_writer) = std::os::unix::net::UnixStream::pair()
             .map_err(|error| format!("Create terminal exit signal: {error}"))?;
+        #[cfg(target_os = "macos")]
+        let executable = launch.program.canonicalize().ok();
         let mut child = pair
             .slave
             .spawn_command(launch.into_command())
@@ -87,6 +89,8 @@ impl PtyManager {
             killer: Mutex::new(child.clone_killer()),
             #[cfg(unix)]
             pid: child.process_id(),
+            #[cfg(target_os = "macos")]
+            executable,
             #[cfg(unix)]
             foreground: std::sync::atomic::AtomicI32::new(0),
             exited: AtomicBool::new(false),
@@ -133,11 +137,11 @@ impl PtyManager {
         Ok(())
     }
 
-    pub fn write(&self, id: &str, data: &str) -> Result<(), String> {
+    pub fn write(&self, id: &str, data: &[u8]) -> Result<(), String> {
         let session = self.session(id)?;
         let mut writer = session.writer.lock().unwrap();
         writer
-            .write_all(data.as_bytes())
+            .write_all(data)
             .and_then(|()| writer.flush())
             .map_err(|error| format!("Write terminal: {error}"))
     }
@@ -164,6 +168,42 @@ impl PtyManager {
             return Err("The terminal is still closing. Try again shortly.".into());
         }
         Ok(())
+    }
+
+    pub fn foreground_command(&self, id: &str) -> bool {
+        #[cfg(unix)]
+        {
+            let Some(session) = self.session(id).ok() else {
+                return false;
+            };
+            let foreground = session.master.lock().unwrap().process_group_leader();
+            foreground.is_some_and(|group| group > 1 && Some(group as u32) != session.pid)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = id;
+            false
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn shell_idle(&self, id: &str, processes: &[(libc::pid_t, libc::pid_t)]) -> Option<bool> {
+        let session = self.session(id).ok()?;
+        let pid = libc::pid_t::try_from(session.pid?).ok()?;
+        let executable = session.executable.as_ref()?;
+        let mut path = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+        if unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) } <= 0 {
+            return None;
+        }
+        let actual = std::ffi::CStr::from_bytes_until_nul(&path).ok()?;
+        use std::os::unix::ffi::OsStrExt;
+        if executable.as_os_str().as_bytes() != actual.to_bytes() {
+            return Some(false);
+        }
+        let has_job = processes.iter().any(|&(child, parent)| {
+            child != pid && (parent == pid || unsafe { libc::getsid(child) } == pid)
+        });
+        Some(!has_job)
     }
 
     pub fn contains(&self, id: &str) -> bool {

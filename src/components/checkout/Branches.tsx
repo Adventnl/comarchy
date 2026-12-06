@@ -15,7 +15,7 @@ export function Branches({ session, agentBusy, onSwitch, visible }: {
     <div className="checkout-toolbar">
       <label className="checkout-search"><Search /><input aria-label="Search branches" placeholder="Search branches"
         value={query} onChange={(event) => search(event.target.value)} /></label>
-      <button type="button" disabled={!!busy} onClick={() => void fetch()}>
+      <button type="button" aria-busy={busy === 'fetch'} disabled={!!busy} onClick={() => void fetch()}>
         <RefreshCw /> {busy === 'fetch' ? 'Fetching…' : 'Fetch'}
       </button>
       <button type="button" className="primary" disabled={!!busy || !canMerge || agentBusy}
@@ -24,7 +24,7 @@ export function Branches({ session, agentBusy, onSwitch, visible }: {
     </div>
     {error && <div className="checkout-note checkout-failure" role="alert">{error}</div>}
     {result?.cleanupError && <div className="checkout-note checkout-failure" role="alert">Branch cleanup failed. {result.cleanupError}</div>}
-    {result && <div className="checkout-toolbar branch-result" role="status">
+    {result && <div className="checkout-toolbar branch-result motion-reveal" role="status">
       <span>{result.state === 'MERGED' ? 'Merged' : 'Merge pending'} · PR #{result.number}</span>
       <button type="button" title={result.url} onClick={() => void copy(result.url)}><Copy /> {copied ? 'Copied' : 'Copy link'}</button>
     </div>}

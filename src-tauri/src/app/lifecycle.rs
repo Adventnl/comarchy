@@ -1,19 +1,34 @@
-use super::session_events::Running;
+use super::{power::Shutdown, session_events::Running};
 use crate::{
     checkout::watch::CheckoutWatches, codex::CodexManager, pty::PtyManager,
     workspace::WorkspaceStore,
 };
 use std::sync::atomic::Ordering;
-use tauri::{menu::Menu, App, AppHandle, Emitter, Manager, RunEvent, Window, WindowEvent};
+use tauri::{
+    menu::Menu, App, AppHandle, Emitter, Manager, RunEvent, WebviewWindowBuilder, Window,
+    WindowEvent,
+};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_notification::NotificationExt;
 
-fn show_main(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-    }
+pub(super) fn show_main(app: &AppHandle) -> tauri::Result<()> {
+    let window = match app.get_webview_window("main") {
+        Some(window) => window,
+        None => {
+            let config = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|window| window.label == "main")
+                .ok_or(tauri::Error::WindowNotFound)?;
+            WebviewWindowBuilder::from_config(app, config)?.build()?
+        }
+    };
+    window.show()?;
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+    Ok(())
 }
 
 pub(super) fn application_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
@@ -58,7 +73,7 @@ pub(super) fn application_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry
     Ok(menu)
 }
 
-fn has_active_prompt(running: &Running) -> bool {
+pub(super) fn has_active_prompt(running: &Running) -> bool {
     running
         .sessions
         .lock()
@@ -77,12 +92,12 @@ fn request_exit(app: &AppHandle, title: &'static str, action: &'static str) {
     {
         return;
     }
-    if !has_active_prompt(&running) {
+    if app.state::<Shutdown>().requested() || !has_active_prompt(&running) {
         running.quit.store(true, Ordering::Release);
         app.exit(0);
         return;
     }
-    show_main(app);
+    let _ = show_main(app);
     let app = app.clone();
     let mut confirmation = app
         .dialog()
@@ -107,8 +122,15 @@ fn request_exit(app: &AppHandle, title: &'static str, action: &'static str) {
     });
 }
 
-pub(super) fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
-    let config = app.path().app_config_dir()?.join("workspace.json");
+pub(super) fn setup(
+    app: &mut App,
+    config: Option<std::path::PathBuf>,
+    show: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let config = match config {
+        Some(path) => path,
+        None => app.path().app_config_dir()?.join("workspace.json"),
+    };
     let store = WorkspaceStore::open(config).map_err(std::io::Error::other)?;
     app.manage(store);
     let handle = app.handle().clone();
@@ -121,11 +143,14 @@ pub(super) fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
             let app = handle.clone();
             let id = id.to_owned();
             let _ = handle.run_on_main_thread(move || {
-                show_main(&app);
+                let _ = show_main(&app);
                 let _ = app.emit("focus-session", id);
             });
         }
     })?;
+    if show {
+        show_main(app.handle())?;
+    }
     Ok(())
 }
 
@@ -141,16 +166,22 @@ pub(super) fn on_window_event(window: &Window, event: &WindowEvent) {
 pub(super) fn on_run_event(app: &AppHandle, event: RunEvent) {
     match event {
         #[cfg(target_os = "macos")]
-        RunEvent::Reopen { .. } => show_main(app),
+        RunEvent::Reopen { .. } => {
+            let _ = show_main(app);
+        }
         RunEvent::ExitRequested { api, .. } => {
             let running = app.state::<Running>();
-            if !running.quit.load(Ordering::Acquire) && has_active_prompt(&running) {
+            if !running.quit.load(Ordering::Acquire)
+                && !app.state::<Shutdown>().requested()
+                && has_active_prompt(&running)
+            {
                 api.prevent_exit();
                 request_quit(app);
             }
         }
         RunEvent::Exit => {
             app.state::<Running>().quit.store(true, Ordering::Release);
+            app.state::<super::program_output::Programs>().shutdown();
             app.state::<CheckoutWatches>().shutdown();
             app.state::<CodexManager>().shutdown();
             app.state::<PtyManager>().shutdown();

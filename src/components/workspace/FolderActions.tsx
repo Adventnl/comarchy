@@ -20,7 +20,7 @@ export function FolderActions({ busy, cloning, onOpenFolder, onClone }: FolderAc
       <input aria-label="GitHub repository URL" placeholder="GitHub repository URL" value={url}
         disabled={busy} spellCheck={false} autoCapitalize="off" autoCorrect="off"
         onChange={(event) => setUrl(event.target.value)} />
-      <button className="primary" type="submit" disabled={busy || !url.trim()}>{cloning ? 'Cloning…' : 'Clone'}</button>
+      <button className="primary" type="submit" aria-busy={cloning} disabled={busy || !url.trim()}>{cloning ? 'Cloning…' : 'Clone'}</button>
     </form>
   </div>;
 }

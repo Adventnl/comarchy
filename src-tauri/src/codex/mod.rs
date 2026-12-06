@@ -14,6 +14,8 @@ mod relay;
 mod server;
 #[cfg(unix)]
 mod thread_state;
+#[cfg(unix)]
+mod unattended;
 
 #[cfg(unix)]
 pub(crate) use {manager::CodexManager, server::run_supervisor_if_requested};

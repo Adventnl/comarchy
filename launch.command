@@ -12,6 +12,8 @@ TARGET = File.join(ROOT, 'src-tauri', 'target')
 CACHE = File.join(TARGET, 'launcher')
 LOG = File.join(Dir.home, 'Library', 'Logs', 'Comarchy Launcher.log')
 LAUNCHER = File.join(Dir.home, 'Applications', 'Comarchy Launcher.app')
+CLI = File.join(ROOT, 'comarchy')
+CALLER_DIRECTORY = Dir.pwd
 BUILD_INPUTS = %w[src src-tauri public index.html package.json package-lock.json
                   vite.config.* tsconfig*.json .npmrc .cargo rust-toolchain*].freeze
 
@@ -39,9 +41,9 @@ def source_fingerprint
   fingerprint(files.split("\0") + Dir.glob('.env{,.local,.production,.production.local}'))
 end
 
-def build_app(output, source)
+def build_app(output, source, messages)
   FileUtils.mkdir_p(File.dirname(LOG))
-  puts "Building Comarchy. Build log: #{LOG}"
+  messages.puts "Building Comarchy. Build log: #{LOG}"
   File.open(LOG, 'w') do |log|
     dependency_stamp = 'node_modules/.comarchy-dependencies'
     dependencies = fingerprint(%w[package.json package-lock.json .npmrc])
@@ -105,7 +107,7 @@ def close_previous_build(app)
   abort error
 end
 
-def launch
+def with_cached_app(messages)
   FileUtils.mkdir_p(CACHE)
   File.open(File.join(CACHE, 'lock'), 'w') do |lock|
     lock.flock(File::LOCK_EX)
@@ -114,8 +116,14 @@ def launch
     app = File.join(output, 'Comarchy.app')
     unless app_built?(app)
       FileUtils.rm_rf(output)
-      build_app(output, source)
+      build_app(output, source, messages)
     end
+    yield app, output
+  end
+end
+
+def launch
+  with_cached_app($stdout) do |app, output|
     return unless close_previous_build(app)
 
     run!('/usr/bin/open', app)
@@ -125,6 +133,26 @@ def launch
       FileUtils.rm_rf(path)
     end
   end
+end
+
+def run_cli(args)
+  executable = nil
+  with_cached_app($stderr) do |app, _output|
+    executable = File.join(app, 'Contents/MacOS/comarchy')
+  end
+  Dir.chdir(CALLER_DIRECTORY)
+  exec(executable, *(args.empty? ? ['help'] : args))
+end
+
+def install_cli(directory)
+  directory = File.expand_path(directory, CALLER_DIRECTORY)
+  FileUtils.mkdir_p(directory)
+  link = File.join(directory, 'comarchy')
+  unless File.symlink?(link) && File.readlink(link) == CLI
+    abort "#{link} already exists." if File.exist?(link) || File.symlink?(link)
+    File.symlink(CLI, link)
+  end
+  puts "Installed #{link}"
 end
 
 def install_launcher
@@ -150,5 +178,13 @@ Dir.chdir(ROOT)
 case ARGV
 when [] then launch
 when ['--install'] then install_launcher
-else abort 'Usage: ./launch.command [--install]'
+when ['--install-cli'] then install_cli(File.join(Dir.home, '.local/bin'))
+else
+  case ARGV.first
+  when '--cli' then run_cli(ARGV.drop(1))
+  when '--install-cli'
+    abort 'Usage: ./launch.command --install-cli [directory]' unless ARGV.length == 2
+    install_cli(ARGV[1])
+  else abort 'Usage: ./launch.command [--install | --install-cli [directory] | --cli COMMAND]'
+  end
 end

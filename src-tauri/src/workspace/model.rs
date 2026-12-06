@@ -81,6 +81,7 @@ impl Default for Preferences {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Config {
+    pub revision: u64,
     pub workspaces: Vec<Workspace>,
     pub sessions: Vec<Session>,
     pub active_workspace: String,
@@ -93,6 +94,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            revision: 0,
             workspaces: vec![Workspace {
                 id: "default".into(),
                 name: "Workspace".into(),

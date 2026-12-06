@@ -56,7 +56,7 @@ fn relevant(path: &Path, root: &Path, git_dir: &Path, common: &Path) -> bool {
     path.starts_with(root)
 }
 
-pub(super) fn start_watch(
+pub(crate) fn start_watch(
     root: &Path,
     changed: impl Fn() + Send + 'static,
 ) -> Result<RecommendedWatcher, String> {

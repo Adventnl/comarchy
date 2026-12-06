@@ -1,6 +1,6 @@
 # Comarchy
 
-Comarchy is a macOS workspace for up to six real Codex CLI or shell terminals. Each session has Terminal, Explorer, Source Control, and Branches views for its checkout.
+Comarchy is a macOS workspace for up to six real Codex CLI or shell terminals. Each session has Terminal, Explorer, Source Control, Branches, and Output views for its checkout.
 
 ## Run on macOS
 
@@ -18,14 +18,58 @@ npm run tauri dev
 Build a local Mac application with `npm run tauri build`. Cargo places the app in `src-tauri/target/release/bundle/macos/` by default. In Settings, set an absolute Codex executable path if auto-detection misses your installation. Comarchy uses your existing Codex configuration and authentication. Codex terminals launch with Full Access and trust the selected checkout.
 
 - Comarchy starts at home with no open terminals. Switch workspaces in the sidebar. From home or the **Folders** menu, use **Open from Folder** to open a local folder. To clone, paste a GitHub repository URL, click **Clone**, and pick the parent folder. Use **Add folder** in the sidebar to register a folder without opening a terminal. Click **+** beside a folder to start Codex there, or use its **Worktrees** menu to choose a checkout.
-- Panels are grouped by repository. **⌘T** opens a shell beside the selected session in the same checkout. **Ctrl+W** or **⌘W** closes the selected terminal. Closing the last terminal returns to home. **⌘Q** quits Comarchy. Drag a panel by its grip to reorder it within its group or move the group, drag the dividers to resize, or maximize a session.
+- To remove several folders, click **Select** in the sidebar, then click folder names or **Select all** and choose **Remove selected**. Press **Esc** or click **Clear selection** to exit selection. The chevrons expand and collapse rows in either mode. Removing a folder closes its terminals and leaves its local files on disk.
+- Panels are grouped by repository. **⌘T** opens a shell beside the active session in the same checkout. **⌘W** closes the active terminal. Click a terminal header and press **Ctrl+A**, then **Ctrl+W**, to select and close every terminal in the workspace. **⌘⇧W** closes them directly. Closing the last terminal returns to home. **⌘Q** quits Comarchy. Drag a panel by its grip to reorder it within its group or move the group, drag the dividers to resize, or maximize a session.
+- In **Output**, enter a command such as `npm run dev` to run it in the session’s checkout and follow stdout and stderr. Use **Stop** to end the program.
 - **Branches** shows local and fetched origin branches and their ahead and behind counts against the default branch. Fetch to update the comparison. Switching a running session asks before stopping its terminal.
 - **PR & Merge** requires an authenticated GitHub CLI and a GitHub.com `origin`. Confirm to commit all unignored changes, push the feature branch, and open and merge a pull request into the default branch. Codex writes the PR description. After GitHub confirms the merge, Comarchy deletes the merged branch locally and on origin if its tip still matches the PR. The checkout stays open at the merged branch’s last commit. If GitHub blocks a merge, resolve the requirements and retry to reuse the open PR.
 - Use **Compose** or **⌘⇧Enter** for multiline instructions. Use the native terminal for structured questions and approvals. **Prompt editor** invokes Codex’s Ctrl+G binding for `$VISUAL` or `$EDITOR`. Configure native bindings with `/keymap`.
-- Open **Previous sessions** under a repository to search, resume, or fork. Closing a panel stops its terminal. Closing the window or quitting stops all terminals. These actions ask for confirmation when they would stop an active Codex prompt, including one waiting for input or approval.
+- Use **History** in the toolbar to browse recent conversations across workspaces. Select repositories to filter the list or choose **By repository** to open one repository at a time. **Previous sessions** under a repository starts with that repository selected. Scroll for more conversations, or search, resume, and fork from the list. Closing a panel stops its terminal. Closing the window or quitting stops all terminals. These actions ask for confirmation when they would stop an active Codex prompt, including one waiting for input or approval.
 - Allow Comarchy notifications when macOS asks. Choose which session changes notify you in Settings.
+- Turn on **Shut down when idle** before leaving work unattended. On first use, allow Comarchy to control System Events if macOS asks. Comarchy keeps the Mac awake and waits across all its workspaces. Turns waiting for input or approval count as idle. When terminal work stops, a two-minute countdown appears next to the switch. Turn the switch off to cancel.
+- While armed, Comarchy steers active Codex turns and adds unattended instructions to new prompts. Running Output programs, setup jobs, and detected shell jobs delay shutdown. Codex terminals with unknown status block shutdown until they close or report their state. macOS can pause shutdown for unsaved work in another app.
 - Repository settings accept a setup executable with one argument per line, literal environment entries, explicit checkout-relative environment files, and a `PORT` override. Keep secrets in a Git-ignored environment file. Use **Run setup** in a stopped panel to run the setup program in that checkout.
 - Source Control runs system Git. Pull is fast-forward only. Push is separate from commit. Operations that can change an active Codex checkout require stopping its terminal first.
+
+## Comarchy Agent
+
+Open **Comarchy Agent** beside **New session**. Codex starts in the folder containing the installed Comarchy app or executable, or the checkout when launched with `launch.command`, with full access and approval prompts disabled. Hide the panel to keep it running, or use **Stop agent** to end the session.
+
+In the Workspaces sidebar, use **Select** and **Select all** to preview and clean build artifacts across repositories. Cleanup recognizes Git-ignored output directories such as Cargo `target`, Node dependencies and framework outputs, and Python caches. Review the paths and select **Clean artifacts** to remove them. The dialog shows the current repository, the percentage of repositories processed, and the result for each repository.
+
+## Comarchy CLI
+
+Run `./launch.command --install-cli` to install `comarchy` in `~/.local/bin`, or run `./comarchy` from this checkout. The installer accepts a different directory as its second argument. If an earlier build is open, reopen it with `./launch.command` before using the CLI. The CLI starts Comarchy without a window when needed and uses the same workspaces and terminals as the desktop. Use `comarchy app show` to open the window.
+
+```sh
+comarchy help
+comarchy help session
+comarchy workspace create Projects
+comarchy repo clone https://github.com/OWNER/first https://github.com/OWNER/second --parent ~/Projects
+comarchy repo list
+comarchy session new REPO_ID
+comarchy session status SESSION_ID
+printf '%s\n' 'Summarize this repository.' | comarchy codex send SESSION_ID --stdin
+comarchy terminal attach SESSION_ID
+comarchy session close SESSION_ID
+```
+
+Use `--open` on `repo add` or `repo clone` to start Codex in each folder. Add `--mode shell` or `--mode setup` to `session new` to run a shell or the repository setup program. Use `--thread THREAD_ID` to resume a conversation and add `--fork` to fork it. Press **Ctrl+]** to detach from a terminal. `terminal read --follow` streams output, and `terminal write` accepts shell input and native Codex key sequences. Use `session status` to check whether structured prompts are available.
+
+Commands emit JSON. Errors go to stderr with a nonzero exit status. Batch folder commands report the result of each input even if part of the batch fails. `comarchy call GROUP COMMAND --json OBJECT` accepts camel-case parameters and absolute filesystem paths. Pass `--json -` to read the object from stdin. Terminal output responses include a generation token and a byte cursor. Pass both back with `--generation` and `--cursor` to continue reading the same terminal.
+
+Use `comarchy shutdown on` to arm idle shutdown and `comarchy shutdown off` to cancel it. Closing sessions or quitting with an active Codex prompt requires `--force`.
+
+### Clean a checkout
+
+```sh
+comarchy clean ~/Projects/first                  # Preview ignored build artifacts
+comarchy clean ~/Projects/first --apply          # Delete those artifacts
+comarchy repo clean REPO_ID --all                # Preview all untracked and ignored files
+comarchy repo clean REPO_ID --all --apply        # Delete the previewed class of files
+```
+
+The default targets ignored artifacts such as `node_modules`, `target`, `build`, and `dist`. The broader mode also removes local files such as `.env` and untracked drafts. Both modes preserve tracked files, including local edits, and skip embedded Git repositories. Apply runs against the current checkout and requires stopping its running Comarchy terminals first.
 
 ## Codex compatibility
 
@@ -46,6 +90,8 @@ Hold a checkout lease from terminal preparation through process exit. Git mutati
 ## Frontend
 
 The workspace screen composes the sidebar, session grid, and dialogs. Hooks handle UI state and call services or typed connectors. Tauri commands, events, and native plugins enter through `src/connectors/`. The architecture check enforces import direction and rejects barrel re-exports.
+
+New workspace controls and panels use the shared motion tokens for state changes and transitions. Keep Explorer rows anchored during disclosure, and respect Reduce Motion.
 
 ## Verification
 

@@ -18,7 +18,7 @@ export function recentRepositories(config: Config) {
   return [...unique.values()];
 }
 
-export function createWorkspaceSaver(persist: (config: Config) => Promise<void>) {
+export function createWorkspaceSaver(persist: (config: Config) => Promise<Config | void>) {
   let pending = Promise.resolve();
 
   return (edit: (current: Config) => Config, read: () => Config | undefined, publish: (config: Config) => void) => {
@@ -27,18 +27,20 @@ export function createWorkspaceSaver(persist: (config: Config) => Promise<void>)
       if (!current) return;
       const next = edit(current);
       if (next === current) return;
-      await persist(next);
+      const committed = await persist(next);
 
       // A terminal can attach a conversation while the workspace write is in flight.
       const latest = read();
+      if (committed && latest && latest.revision > committed.revision) return;
+      const saved = committed ?? next;
       if (latest && latest !== current) {
         const sessions = new Map(latest.sessions.map((session) => [session.id, session]));
-        publish({ ...next, sessions: next.sessions.map((session) => {
+        publish({ ...saved, sessions: saved.sessions.map((session) => {
           const live = sessions.get(session.id);
           return live && live.cwd === session.cwd ? { ...session, threadId: live.threadId } : session;
         }) });
       } else {
-        publish(next);
+        publish(saved);
       }
     });
     pending = task.then(() => undefined, () => undefined);

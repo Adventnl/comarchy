@@ -24,6 +24,8 @@ impl CodexManager {
         Err("Saving Codex folder trust is unavailable on this platform.".into())
     }
 
+    pub fn set_unattended(&self, _: bool) {}
+
     pub fn close(&self, _: &str) {}
 
     pub fn shutdown(&self) {}

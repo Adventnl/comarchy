@@ -20,6 +20,8 @@ pub(super) struct Session {
     pub(super) killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     #[cfg(unix)]
     pub(super) pid: Option<u32>,
+    #[cfg(target_os = "macos")]
+    pub(super) executable: Option<std::path::PathBuf>,
     #[cfg(unix)]
     pub(super) foreground: std::sync::atomic::AtomicI32,
     pub(super) exited: AtomicBool,

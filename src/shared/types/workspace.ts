@@ -37,6 +37,8 @@ export interface Session {
   threadId: string | null;
 }
 
+export const COMARCHY_AGENT_ID = 'comarchy-agent';
+
 export interface Preferences {
   codexPath: string;
   structured: boolean;
@@ -50,6 +52,7 @@ export interface Preferences {
 }
 
 export interface Config {
+  revision: number;
   workspaces: Workspace[];
   sessions: Session[];
   activeWorkspace: string;
@@ -74,13 +77,38 @@ export interface LiveState {
 }
 
 export type LaunchMode = 'codex' | 'shell' | 'setup';
-export type Tab = 'Terminal' | 'Explorer' | 'Source Control' | 'Branches';
+export type Tab = 'Terminal' | 'Explorer' | 'Source Control' | 'Branches' | 'Output';
+
+export interface CleanupProgress {
+  id: string;
+  name: string | null;
+  completed: number;
+  total: number;
+  deleting: boolean;
+  error: string | null;
+}
 
 export interface LaunchRequest {
   mode: LaunchMode;
   threadId: string | null;
   fork: boolean;
   key: string;
+  attach?: boolean;
+}
+
+export interface Presentation {
+  revision: number;
+  focused: string | null;
+  maximized: string | null;
+  views: Record<string, Tab>;
+}
+
+export interface TerminalSnapshot {
+  id: string;
+  token: string;
+  mode: LaunchMode;
+  running: boolean;
+  state: LiveState;
 }
 
 export interface Worktree {
@@ -98,4 +126,18 @@ export interface HistoryThread {
   preview: string;
   createdAt: number;
   updatedAt: number;
+}
+
+export type ShutdownStatus =
+  | { phase: 'off' | 'preparing' | 'blocked' | 'requested' }
+  | { phase: 'waiting'; active: number }
+  | { phase: 'countdown'; seconds: number }
+  | { phase: 'failed'; message: string };
+
+export interface RepositoryCleanup {
+  id: string;
+  name: string;
+  path: string;
+  output: string;
+  error: string | null;
 }

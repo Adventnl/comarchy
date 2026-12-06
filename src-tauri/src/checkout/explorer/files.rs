@@ -7,8 +7,108 @@ use crate::{
 };
 use serde::Serialize;
 use std::{fs, io::Read, path::Path, process::Command};
+use tauri::ipc::Response;
 
 const MAX_PREVIEW: usize = 256 * 1024;
+const MAX_MEDIA: usize = 32 * 1024 * 1024;
+const MAX_DOCUMENT_XML: usize = 4 * 1024 * 1024;
+
+fn open_preview(cwd: &str, path: &str) -> Result<fs::File, String> {
+    let root = root_for(Path::new(cwd))?;
+    let full = inside(&root, relative(path, false)?)?;
+    if !full.is_file() {
+        return Err("Select a regular file to preview.".into());
+    }
+    fs::File::open(full).map_err(|err| err.to_string())
+}
+
+fn extension(path: &str) -> String {
+    Path::new(path)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+}
+
+fn read_preview(reader: impl Read, limit: usize) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    reader
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|err| err.to_string())?;
+    Ok(bytes)
+}
+
+#[tauri::command]
+pub async fn checkout_preview_media(cwd: String, path: String) -> Result<Response, String> {
+    preview_media(cwd, path).await.map(Response::new)
+}
+
+pub(crate) async fn preview_media(cwd: String, path: String) -> Result<Vec<u8>, String> {
+    background(move || {
+        if !matches!(
+            extension(&path).as_str(),
+            "pdf" | "avif" | "gif" | "ico" | "jpeg" | "jpg" | "png" | "svg" | "webp"
+        ) {
+            return Err("Inline preview is unavailable for this format.".into());
+        }
+        let bytes = read_preview(open_preview(&cwd, &path)?, MAX_MEDIA)?;
+        if bytes.len() > MAX_MEDIA {
+            return Err("This file exceeds the 32 MB preview limit.".into());
+        }
+        Ok(bytes)
+    })
+    .await
+}
+
+fn word_preview(file: fs::File) -> Result<Preview, String> {
+    if file.metadata().map_err(|err| err.to_string())?.len() > MAX_MEDIA as u64 {
+        return Err("This file exceeds the 32 MB preview limit.".into());
+    }
+    let mut archive =
+        zip::ZipArchive::new(file).map_err(|_| "Could not read this Word document.")?;
+    let document = archive
+        .by_name("word/document.xml")
+        .map_err(|_| "Could not find the Word document content.")?;
+    let xml = read_preview(document, MAX_DOCUMENT_XML)?;
+    if xml.len() > MAX_DOCUMENT_XML {
+        return Err("This Word document is too large to preview.".into());
+    }
+    let xml = std::str::from_utf8(&xml).map_err(|_| "Could not read the Word document text.")?;
+    let document =
+        roxmltree::Document::parse(xml).map_err(|_| "Could not read the Word document text.")?;
+    let mut text = String::new();
+    for node in document.descendants().filter(roxmltree::Node::is_element) {
+        let tag = node.tag_name();
+        if !matches!(
+            tag.namespace(),
+            Some(
+                "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                    | "http://purl.oclc.org/ooxml/wordprocessingml/main"
+            )
+        ) {
+            continue;
+        }
+        match tag.name() {
+            "p" if !text.is_empty() => text.push('\n'),
+            "t" => text.push_str(node.text().unwrap_or_default()),
+            "tab" => text.push('\t'),
+            "br" | "cr" => text.push('\n'),
+            _ => {}
+        }
+        if text.len() > MAX_PREVIEW {
+            text.truncate(text.floor_char_boundary(MAX_PREVIEW));
+            return Ok(Preview {
+                text,
+                truncated: true,
+            });
+        }
+    }
+    Ok(Preview {
+        text,
+        truncated: false,
+    })
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -20,27 +120,22 @@ pub struct Preview {
 #[tauri::command]
 pub async fn checkout_preview(cwd: String, path: String) -> Result<Preview, String> {
     background(move || {
-        let root = root_for(Path::new(&cwd))?;
-        let full = inside(&root, relative(&path, false)?)?;
-        if !full.is_file() {
-            return Err("Select a regular file to preview.".into());
+        let file = open_preview(&cwd, &path)?;
+        if extension(&path) == "docx" {
+            return word_preview(file);
         }
-        let file = fs::File::open(full).map_err(|err| err.to_string())?;
-        let mut bytes = Vec::new();
-        file.take(MAX_PREVIEW as u64 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|err| err.to_string())?;
+        let mut bytes = read_preview(file, MAX_PREVIEW)?;
         let truncated = bytes.len() > MAX_PREVIEW;
         bytes.truncate(MAX_PREVIEW);
         if bytes.contains(&0) {
-            return Err("This file is binary.".into());
+            return Err("Inline preview is unavailable for this format.".into());
         }
         let text = match std::str::from_utf8(&bytes) {
             Ok(text) => text,
             Err(err) if truncated && err.error_len().is_none() => {
                 std::str::from_utf8(&bytes[..err.valid_up_to()]).map_err(|err| err.to_string())?
             }
-            Err(_) => return Err("This file is not UTF-8 text.".into()),
+            Err(_) => return Err("Inline preview requires UTF-8 text for this format.".into()),
         };
         Ok(Preview {
             text: text.to_owned(),
@@ -79,4 +174,45 @@ pub async fn checkout_reveal(cwd: String, path: String) -> Result<(), String> {
         }
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Seek, Write};
+    use zip::write::SimpleFileOptions;
+
+    fn word_file(xml: &str) -> fs::File {
+        let mut archive = zip::ZipWriter::new(tempfile::tempfile().unwrap());
+        archive
+            .start_file(
+                "word/document.xml",
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated),
+            )
+            .unwrap();
+        archive.write_all(xml.as_bytes()).unwrap();
+        let mut file = archive.finish().unwrap();
+        file.rewind().unwrap();
+        file
+    }
+
+    #[test]
+    fn word_preview_reads_paragraphs_and_escaped_text() {
+        let file = word_file(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                 <w:body><w:p><w:r><w:t>One &amp; two</w:t><w:tab/><w:t>three</w:t></w:r></w:p>
+                 <w:p><w:r><w:t>四</w:t></w:r></w:p></w:body>
+               </w:document>"#,
+        );
+        let preview = word_preview(file).unwrap();
+        assert_eq!(preview.text, "One & two\tthree\n四");
+        assert!(!preview.truncated);
+    }
+
+    #[test]
+    fn word_preview_rejects_oversized_xml_and_invalid_archives() {
+        let too_large = word_file(&" ".repeat(MAX_DOCUMENT_XML + 1));
+        assert!(word_preview(too_large).is_err());
+        assert!(word_preview(tempfile::tempfile().unwrap()).is_err());
+    }
 }

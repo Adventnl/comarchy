@@ -1,19 +1,27 @@
+mod automation;
 mod commands;
+#[cfg(unix)]
+mod dispatch;
 mod lifecycle;
+mod power;
+mod program_output;
 mod session_events;
 mod terminal_launch;
+mod terminal_output;
 mod terminals;
 
 use crate::{
     checkout::{self, CheckoutState},
-    codex::{self, CodexManager},
+    codex::CodexManager,
     pty::PtyManager,
 };
 use lifecycle::{application_menu, request_quit};
 use session_events::Running;
 
-pub(crate) fn run() -> tauri::Result<()> {
-    codex::run_supervisor_if_requested();
+#[cfg(unix)]
+pub(crate) use dispatch::dispatch;
+
+pub(crate) fn run(show: bool, #[cfg(unix)] listener: crate::cli::Listener) -> tauri::Result<()> {
     let app = tauri::Builder::default()
         .menu(application_menu)
         .on_menu_event(|app, event| {
@@ -25,19 +33,39 @@ pub(crate) fn run() -> tauri::Result<()> {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_notification::init())
         .manage(Running::default())
+        .manage(program_output::Programs::default())
+        .manage(power::Shutdown::default())
         .manage(CheckoutState::default())
         .manage(checkout::watch::CheckoutWatches::default())
         .manage(PtyManager::default())
         .manage(CodexManager::default())
-        .setup(lifecycle::setup)
+        .setup(move |app| {
+            #[cfg(unix)]
+            lifecycle::setup(app, listener.config(), show)?;
+            #[cfg(not(unix))]
+            lifecycle::setup(app, None, show)?;
+            #[cfg(unix)]
+            listener.start(app.handle().clone());
+            Ok(())
+        })
         .on_window_event(lifecycle::on_window_event)
         .invoke_handler(tauri::generate_handler![
             commands::workspace_load,
             commands::workspace_save,
+            commands::workspace_clean_repositories,
+            automation::workspace_terminals,
+            automation::workspace_presentation,
+            power::set_shutdown_when_idle,
+            power::shutdown_status,
             terminal_launch::start_terminal,
+            terminal_launch::attach_terminal,
             terminals::write_terminal,
             terminals::resize_terminal,
+            terminals::terminal_foreground,
             terminals::stop_terminal,
+            program_output::start_program,
+            program_output::read_program,
+            program_output::stop_program,
             commands::codex_send,
             commands::codex_history,
             terminal_launch::codex_can_resume,
@@ -57,6 +85,7 @@ pub(crate) fn run() -> tauri::Result<()> {
             checkout::explorer::checkout_tree,
             checkout::explorer::search::checkout_search,
             checkout::explorer::files::checkout_preview,
+            checkout::explorer::files::checkout_preview_media,
             checkout::explorer::files::checkout_reveal,
             checkout::watch::checkout_watch,
             checkout::watch::checkout_unwatch,

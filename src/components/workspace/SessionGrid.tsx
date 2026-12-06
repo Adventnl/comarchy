@@ -1,10 +1,12 @@
 import { useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
+import { PanelMotion } from './PanelMotion';
 
 export interface GridItem {
   id: string;
   group: string;
   visible: boolean;
+  active: boolean;
   content: ReactNode;
 }
 
@@ -36,22 +38,26 @@ function weightsFor(split: Record<string, number[]>, key: string, count: number)
     : Array.from({ length: count }, () => 1);
 }
 
-export function Grid({ items, layout, width, maximized, split, onSplit, onReorder }: {
+export function Grid({ items, layout, width, maximized, split, sidebarHidden, hasError, onSplit, onReorder }: {
   items: GridItem[];
   layout: 'wide' | 'tall';
   width: number;
   maximized: string | null;
   split: Record<string, number[]>;
-  onSplit: (key: string, value: number[]) => void;
+  sidebarHidden: boolean;
+  hasError: boolean;
+  onSplit: (key: string, value: number[]) => Promise<void>;
   onReorder: (source: string, target: string) => void;
 }) {
   const surface = useRef<HTMLDivElement>(null);
   const [dragged, setDragged] = useState<{ key: string; value: number[] } | null>(null);
+  const [pendingSplits, setPendingSplits] = useState<Record<string, { value: number[] }>>({});
   const visible = items.filter((item) => item.visible);
   const rows = terminalRows(visible.length, width, layout);
   const topology = rows.join('-');
   const topKey = topology + ':height';
-  const sizes = (key: string, count: number) => dragged?.key === key ? dragged.value : weightsFor(split, key, count);
+  const sizes = (key: string, count: number) => dragged?.key === key ? dragged.value
+    : pendingSplits[key]?.value ?? weightsFor(split, key, count);
   const rowWeights = sizes(topKey, rows.length);
   const rowPositions = positions(rowWeights);
   let itemIndex = 0;
@@ -59,6 +65,18 @@ export function Grid({ items, layout, width, maximized, split, onSplit, onReorde
   const groupSizes = new Map<string, number>();
   for (const item of visible) groupSizes.set(item.group, (groupSizes.get(item.group) ?? 0) + 1);
   const outlines: Array<{ group: string; key: string; top: number; left: number; width: number; height: number }> = [];
+
+  function saveSplit(key: string, value: number[]) {
+    const pending = { value };
+    setPendingSplits((previous) => ({ ...previous, [key]: pending }));
+    const settle = () => setPendingSplits((previous) => {
+      if (previous[key] !== pending) return previous;
+      const next = { ...previous };
+      delete next[key];
+      return next;
+    });
+    void onSplit(key, value).then(settle, settle);
+  }
 
   function resizeDivider(key: string, values: number[], index: number, horizontal: boolean) {
     const label = horizontal ? 'Resize columns' : 'Resize rows';
@@ -90,7 +108,7 @@ export function Grid({ items, layout, width, maximized, split, onSplit, onReorde
         const direction = keys.indexOf(event.key);
         if (direction === -1 || event.repeat) return;
         event.preventDefault();
-        onSplit(key, moveDivider(direction === 0 ? -24 : 24));
+        saveSplit(key, moveDivider(direction === 0 ? -24 : 24));
       },
       onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => {
         if (!event.isPrimary || event.button !== 0) return;
@@ -98,6 +116,7 @@ export function Grid({ items, layout, width, maximized, split, onSplit, onReorde
         const target = event.currentTarget;
         const pointer = event.pointerId;
         target.setPointerCapture(pointer);
+        setDragged({ key, value: values });
         const start = horizontal ? event.clientX : event.clientY;
         let next = values;
         const move = (movement: PointerEvent) => {
@@ -112,7 +131,7 @@ export function Grid({ items, layout, width, maximized, split, onSplit, onReorde
           target.removeEventListener('pointercancel', end);
           target.removeEventListener('lostpointercapture', end);
           setDragged(null);
-          if (movement.type === 'pointerup' && next !== values) onSplit(key, next);
+          if (movement.type === 'pointerup' && next !== values) saveSplit(key, next);
         };
         target.addEventListener('pointermove', move);
         target.addEventListener('pointerup', end);
@@ -150,34 +169,36 @@ export function Grid({ items, layout, width, maximized, split, onSplit, onReorde
       }
     });
     return columns.slice(1).map(([left], index) => (
-      <div className="divider divider-x" key={key + ':' + index} style={{ top: top + '%', height: height + '%', left: left + '%' }}
+      <div className="divider divider-x" key={key + ':' + index} data-grid-chrome={'divider:' + key + ':' + index} style={{ top: top + '%', height: height + '%', left: left + '%' }}
         {...resizeDivider(key, values, index, true)} />
     ));
   });
   rowPositions.slice(1).forEach(([top], index) => dividers.push(
-    <div className="divider divider-y" key={topKey + ':' + index} style={{ top: top + '%' }}
+    <div className="divider divider-y" key={topKey + ':' + index} data-grid-chrome={'divider:' + topKey + ':' + index} style={{ top: top + '%' }}
       {...resizeDivider(topKey, rowWeights, index, false)} />,
   ));
 
   const narrow = !maximized && visible.length > 1;
-  return <div className="grid-scroll">
-    <div ref={surface} className="panel-grid" style={{ minHeight: narrow ? rows.length * 180 : undefined }}>
+  const shown = new Set(maximized ? visible.filter((item) => item.id === maximized).map((item) => item.id) : geometry.keys());
+  const revision = JSON.stringify([sidebarHidden, hasError, maximized, [...geometry]]);
+  return <div className="grid-scroll" data-empty={!visible.length || undefined}>
+    <PanelMotion surface={surface} visible={shown} revision={revision} direct={!!dragged} minHeight={narrow ? rows.length * 180 : undefined}>
       {!maximized && outlines.map(({ key, top, left, width, height }) =>
-        <div key={key} className="repo-outline" aria-hidden="true" style={{
+        <div key={key} className="repo-outline" data-grid-chrome={'outline:' + key} aria-hidden="true" style={{
           top: top + '%', left: left + '%', width: width + '%', height: height + '%',
         }} />)}
-      {items.map(({ id, content }) => (
-        <div key={id} className="panel-slot" hidden={!geometry.has(id) || (!!maximized && maximized !== id)}
+      {items.map(({ id, content, active }) => (
+        <div key={id} className="panel-slot" data-panel={id} data-panel-active={active || undefined} hidden={!shown.has(id)}
           style={maximized === id ? { inset: 0 } : geometry.get(id)}
           onDragOver={(event) => { if (event.dataTransfer.types.includes('application/x-comarchy-session')) event.preventDefault(); }}
           onDrop={(event) => {
             const source = event.dataTransfer.getData('application/x-comarchy-session');
             if (source && source !== id) { event.preventDefault(); onReorder(source, id); }
           }}>
-          {content}
+          <div className="panel-frame">{content}</div>
         </div>
       ))}
       {!maximized && dividers}
-    </div>
+    </PanelMotion>
   </div>;
 }

@@ -5,6 +5,7 @@ use super::{
     rollout_path,
     server::Server,
     thread_state::ThreadState,
+    unattended::guide,
     HistoryPage, HistoryThread, Observe, Status,
 };
 use futures_util::future::join_all;
@@ -13,7 +14,10 @@ use std::{
     collections::HashMap,
     ffi::OsString,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
 };
 use tokio::net::UnixListener;
 
@@ -21,6 +25,7 @@ use tokio::net::UnixListener;
 pub struct CodexManager {
     process: Mutex<Option<Server>>,
     routes: Mutex<HashMap<String, Relay>>,
+    unattended: Arc<AtomicBool>,
 }
 
 async fn trust_checkout(server: &Path, checkout: &Path) -> Result<(), String> {
@@ -52,6 +57,7 @@ impl CodexManager {
         executable: &Path,
         id: &str,
         cwd: &Path,
+        instructions: Option<String>,
         emit: Observe,
     ) -> Result<String, String> {
         let checkout = cwd.canonicalize().map_err(|error| error.to_string())?;
@@ -64,9 +70,11 @@ impl CodexManager {
             let route = Arc::new(Route {
                 server_path: server.path.clone(),
                 checkout,
+                instructions,
                 model: Mutex::new(ThreadState::default()),
                 sending: Mutex::new(()),
                 emit,
+                unattended: Arc::clone(&self.unattended),
             });
             let listener = tauri::async_runtime::block_on(async {
                 UnixListener::bind(&path).map_err(|error| error.to_string())
@@ -106,6 +114,22 @@ impl CodexManager {
         }
         let server = Server::start(executable, Some(cwd), environment)?;
         tauri::async_runtime::block_on(trust_checkout(&server.path, cwd))
+    }
+
+    pub fn set_unattended(&self, enabled: bool) {
+        self.unattended.store(enabled, Ordering::Release);
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn steer_active_unattended(&self) {
+        let routes = self
+            .routes
+            .lock()
+            .unwrap()
+            .values()
+            .map(|relay| Arc::clone(&relay.route))
+            .collect::<Vec<_>>();
+        tauri::async_runtime::block_on(super::unattended::steer_active(routes));
     }
 
     pub fn close(&self, id: &str) {
@@ -157,7 +181,10 @@ impl CodexManager {
             if !live.can_compose {
                 return Err("Use the terminal to continue this conversation.".into());
             }
-            let input = json!([{ "type": "text", "text": text, "text_elements": [] }]);
+            let mut input = json!([{ "type": "text", "text": text, "text_elements": [] }]);
+            if live.turn_id.is_none() && self.unattended.load(Ordering::Acquire) {
+                guide(&mut input);
+            }
             let (method, params) = match live.turn_id {
                 Some(turn_id) => (
                     "turn/steer",

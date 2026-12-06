@@ -84,7 +84,7 @@ fn six_terminals_keep_input_output_and_exit_isolated() {
             .resize(id, 30 + slot as u16, 75 + slot as u16)
             .unwrap();
         manager
-            .write(id, &format!("中文-{slot}\r🌱-{slot}\r"))
+            .write(id, format!("中文-{slot}\r🌱-{slot}\r").as_bytes())
             .unwrap();
     }
     for (slot, (_, cwd, rx)) in output.iter().enumerate() {
@@ -168,4 +168,37 @@ fn a_replacement_waits_for_the_prior_exit_callback() {
     finish.send(()).unwrap();
     manager.stop("terminal").unwrap();
     assert!(!manager.contains("terminal"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn foreground_command_tracks_the_interactive_shell() {
+    let manager = PtyManager::default();
+    let root = tempfile::tempdir().unwrap();
+    let mut launch = shell(
+        root.path(),
+        "print READY; read line; /bin/sleep 1; print DONE; read line",
+    );
+    launch.program = "/bin/zsh".into();
+    launch.args.insert(0, "-fi".into());
+    let (channel, output) = capture();
+    manager
+        .start("shell".into(), launch, channel, |_| {})
+        .unwrap();
+
+    await_text(&output, "READY");
+    assert!(!manager.foreground_command("shell"));
+    manager.write("shell", b"go\n").unwrap();
+    let deadline = Instant::now() + TEST_TIMEOUT;
+    while !manager.foreground_command("shell") {
+        assert!(
+            Instant::now() < deadline,
+            "Shell command did not take the terminal"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+
+    await_text(&output, "DONE");
+    assert!(!manager.foreground_command("shell"));
+    manager.stop("shell").unwrap();
 }

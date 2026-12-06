@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FocusEvent, KeyboardEvent } from 'react';
-import { Check, ChevronDown, FolderOpen, History, LayoutGrid, PanelLeft, Plus, Settings } from 'lucide-react';
-import type { Config, Repository } from '../../shared/types/workspace';
+import { Check, ChevronDown, FolderOpen, History, LayoutGrid, PanelLeft, PanelRight, Plus, Settings } from 'lucide-react';
+import type { Config, ShutdownStatus } from '../../shared/types/workspace';
 import { FolderActions, type FolderActionsProps } from './FolderActions';
+import { ShutdownControl } from './ShutdownControl';
+import { Presence } from '../motion/Presence';
 
 export const hasNativeTitlebarOverlay = /Mac/.test(navigator.platform);
 
@@ -13,22 +15,32 @@ interface WorkspaceToolbarProps {
   folders: FolderActionsProps;
   layout: Config['layout'];
   gridSize: string | undefined;
-  historyRepo: Repository | undefined;
+  hasHistory: boolean;
   onToggleSidebar: () => void;
   onHistory: () => void;
   onLayout: (layout: Config['layout']) => void;
   onNewSession: (() => void) | undefined;
+  agentOpen: boolean;
+  onToggleAgent: () => void;
   onSettings: () => void;
+  shutdown: ShutdownStatus | undefined;
+  shutdownPending: boolean;
+  onToggleShutdown: () => void;
 }
 
 export function WorkspaceToolbar({
-  sidebarHidden, folders, layout, gridSize, historyRepo,
-  onToggleSidebar, onHistory, onLayout, onNewSession, onSettings,
+  sidebarHidden, folders, layout, gridSize, hasHistory,
+  onToggleSidebar, onHistory, onLayout, onNewSession, agentOpen, onToggleAgent, onSettings,
+  shutdown, shutdownPending, onToggleShutdown,
 }: WorkspaceToolbarProps) {
   const [picker, setPicker] = useState<Picker | null>(null);
   const foldersTrigger = useRef<HTMLButtonElement>(null);
   const layoutTrigger = useRef<HTMLButtonElement>(null);
   const trigger = picker === 'folders' ? foldersTrigger : layoutTrigger;
+
+  useEffect(() => {
+    if (!gridSize && picker === 'layout') setPicker(null);
+  }, [gridSize, picker]);
 
   useEffect(() => {
     if (!picker) return;
@@ -64,7 +76,6 @@ export function WorkspaceToolbar({
   }
 
   const sidebarLabel = sidebarHidden ? 'Show sidebar' : 'Hide sidebar';
-  const historyLabel = historyRepo ? 'Previous sessions in ' + historyRepo.name : 'Previous sessions';
 
   return <header className="window-toolbar" data-tauri-drag-region="true" aria-label="Workspace controls">
     <div className="toolbar-navigation">
@@ -78,32 +89,43 @@ export function WorkspaceToolbar({
           onClick={(event) => toggle('folders', event.currentTarget)}>
           <FolderOpen /><span>Folders</span><ChevronDown className="toolbar-chevron" />
         </button>
-        {picker === 'folders' && <div id="toolbar-folders" className="toolbar-popover folder-options" role="group" aria-label="Folder actions">
+        <Presence open={picker === 'folders'} variant="popover" id="toolbar-folders" className="toolbar-popover folder-options" role="group" aria-label="Folder actions">
           <FolderActions {...folders} onOpenFolder={() => choose(folders.onOpenFolder)} onClone={async (url) => {
             const cloned = await folders.onClone(url);
             if (cloned) setPicker((current) => current === 'folders' ? null : current);
             return cloned;
           }} />
-        </div>}
+        </Presence>
       </div>
-      {historyRepo && <button type="button" className="icon-button" title={historyLabel} aria-label={historyLabel}
-        onClick={onHistory}><History /></button>}
-      {gridSize && <div className="layout-picker" onBlur={dismissOnBlur} onKeyDown={dismissOnEscape}>
+      <div className="toolbar-slot toolbar-history" data-available={hasHistory} inert={!hasHistory}>
+        <button type="button" className="icon-button" title="History" aria-label="History"
+          onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); onHistory(); }}><History /></button>
+      </div>
+      <div className="layout-picker toolbar-slot" data-available={!!gridSize} inert={!gridSize} onBlur={dismissOnBlur} onKeyDown={dismissOnEscape}>
         <button ref={layoutTrigger} type="button" className="layout-select text-button toolbar-picker" title="Terminal layout"
-          aria-label="Terminal layout" aria-expanded={picker === 'layout'} aria-controls={picker === 'layout' ? 'toolbar-layouts' : undefined}
+          aria-label="Terminal layout" aria-expanded={!!gridSize && picker === 'layout'} aria-controls={gridSize && picker === 'layout' ? 'toolbar-layouts' : undefined}
           onClick={(event) => toggle('layout', event.currentTarget)}>
-          <LayoutGrid /><span>{gridSize}</span><ChevronDown className="toolbar-chevron" />
+          <LayoutGrid /><span key={gridSize ?? 'empty'} className="toolbar-layout-size">{gridSize ?? '1 × 1'}</span><ChevronDown className="toolbar-chevron" />
         </button>
-        {picker === 'layout' && <div id="toolbar-layouts" className="toolbar-popover layout-options" role="group" aria-label="Terminal layouts">
+        <Presence open={!!gridSize && picker === 'layout'} variant="popover" id="toolbar-layouts" className="toolbar-popover layout-options" role="group" aria-label="Terminal layouts">
           {(['wide', 'tall'] as const).map((preset) => <button key={preset} type="button" aria-pressed={layout === preset}
             onClick={() => choose(() => onLayout(preset))}>
             {preset === 'wide' ? '3 × 2 · Wide' : '2 × 3 · Tall'}
-            {layout === preset && <Check className="toolbar-check" />}
+            <Check className="toolbar-check" aria-hidden="true" />
           </button>)}
-        </div>}
-      </div>}
-      <button type="button" className="icon-button" title="Settings" aria-label="Settings" onClick={onSettings}><Settings /></button>
-      {onNewSession && <button type="button" className="primary toolbar-new-session" onClick={onNewSession}><Plus /> New session</button>}
+        </Presence>
+      </div>
+      {shutdown && <ShutdownControl status={shutdown} pending={shutdownPending} onToggle={onToggleShutdown} />}
+      <button type="button" className="icon-button" title="Settings" aria-label="Settings"
+        onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); onSettings(); }}><Settings /></button>
+      <div className="toolbar-slot toolbar-session" data-available={!!onNewSession} inert={!onNewSession}>
+        <button type="button" className="primary toolbar-new-session"
+          onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); onNewSession?.(); }}><Plus /> New session</button>
+      </div>
+      <button id="comarchy-agent-toggle" type="button" className="text-button toolbar-agent" title="Comarchy Agent"
+        aria-label="Comarchy Agent" aria-expanded={agentOpen} aria-controls="comarchy-agent-panel" onClick={onToggleAgent}>
+        <PanelRight /><span>Comarchy Agent</span>
+      </button>
     </div>
   </header>;
 }

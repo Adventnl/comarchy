@@ -1,17 +1,57 @@
-import { ChevronDown, ChevronRight, Ellipsis, FolderClosed, FolderGit2, FolderPlus, GitBranch, GitFork, History, Plus, Settings, Trash2, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ChevronRight, Ellipsis, FolderClosed, FolderGit2, FolderMinus, FolderPlus, GitBranch, GitFork, History, ListChecks, Plus, Settings, Trash2, X } from 'lucide-react';
 import { Grid, terminalRows } from '../../components/workspace/SessionGrid';
 import { FolderActions } from '../../components/workspace/FolderActions';
+import { CleanupDialog } from '../../components/workspace/CleanupDialog';
+import { AgentPanel } from '../../components/workspace/AgentPanel';
+import { RepositoryRow } from '../../components/workspace/RepositoryRow';
 import { hasNativeTitlebarOverlay, WorkspaceToolbar } from '../../components/workspace/WorkspaceToolbar';
 import { SessionPanel, StatusDot } from '../../components/session/SessionPanel';
-import { HistoryDialog, MoveSessionDialog, NameDialog, NewSessionDialog, PreferencesDialog, RepositoryDialog, WorktreeDialog } from '../../components/session/Dialogs';
-import type { HistoryThread } from '../../shared/types/workspace';
+import { MoveSessionDialog, NameDialog, NewSessionDialog, PreferencesDialog, RepositoryDialog, WorktreeDialog } from '../../components/session/Dialogs';
+import { HistoryDialog } from '../../components/session/HistoryDialog';
 import { statusLabel } from '../../shared/utils/workspace';
 import { fileName } from '../../shared/utils/files';
+import { COMARCHY_AGENT_ID } from '../../shared/types/workspace';
 import { useWorkspace } from '../../hooks/useWorkspace';
+import { useShutdown } from '../../hooks/useShutdown';
+import { Disclosure } from '../../components/motion/Disclosure';
+import { Presence } from '../../components/motion/Presence';
 
 export function WorkspaceScreen() {
-  const { config, folderOperation, cloneRepository, focusSession, focusTerminal, setMaximized, maximized, composing, launches, states, trees, overlay, setOverlay, repoMenu, setRepoMenu, error, setError, width, workspaceSurface, workspace, groups, visible, recent, selected, selectedRepo, update, refreshTrees, openOverlay, openFolder, editRepo, launch, addSession, closeSession, removeWorktree, switchBranch, moveSession, toggleComposer, terminalFocus, finishLaunch, reorderSession } = useWorkspace();
+  const { config, folderOperation, cloneRepository, focusSession, focusTerminal, setMaximized, maximized: requestedMaximized, composing, launches, states, trees, overlay, setOverlay, repoMenu, setRepoMenu, error, setError, width, workspaceSurface, workspace, groups, visible, recent, selected, selectedRepo, selectedTerminals, clearTerminalSelection, update, refreshTrees, openOverlay, openFolder, editRepo, launch, addSession, closeSession, removeRepositories, removingRepositories, removeWorktree, switchBranch, moveSession, toggleComposer, terminalFocus, sessionViews, finishLaunch, reorderSession } = useWorkspace();
+  const [repoSelection, setRepoSelection] = useState<{ workspaceId: string; ids: string[]; anchor?: string; active: boolean }>();
+  const [collapsedWorkspace, setCollapsedWorkspace] = useState<string>();
+  const [cleanup, setCleanup] = useState<{ workspaceId: string; ids: string[] }>();
+  const [agentOpen, setAgentOpen] = useState(false);
+  const [agentFocus, setAgentFocus] = useState(0);
+  const selectionButton = useRef<HTMLButtonElement>(null);
+  const shutdown = useShutdown(hasNativeTitlebarOverlay, setError);
+  const maximized = visible.some((session) => session.id === requestedMaximized) ? requestedMaximized : null;
   const shellClass = 'app-shell' + (hasNativeTitlebarOverlay ? ' native-titlebar-overlay' : '');
+  const repoOrder = workspace?.repositories.map(({ id }) => id) ?? [];
+  const selection = repoSelection?.workspaceId === workspace?.id ? repoSelection : undefined;
+  const selecting = !!selection?.active && repoOrder.length > 0;
+  useEffect(() => {
+    if (!selecting || cleanup || overlay) return;
+    function escape(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      setRepoSelection(undefined);
+      selectionButton.current?.focus();
+    }
+    function escapeTerminal(event: KeyboardEvent) {
+      if (event.key === 'Escape' && event.target instanceof Element && event.target.closest('.terminal-host') && !event.isComposing) {
+        escape(event);
+        if (event.defaultPrevented) event.stopPropagation();
+      }
+    }
+    document.addEventListener('keydown', escape);
+    document.addEventListener('keydown', escapeTerminal, true);
+    return () => {
+      document.removeEventListener('keydown', escape);
+      document.removeEventListener('keydown', escapeTerminal, true);
+    };
+  }, [selecting, cleanup, overlay]);
   if (!config) return <div className={shellClass}>
     <header className="window-toolbar" data-tauri-drag-region="true" />
     <main className="load-screen">{error || 'Opening workspace…'}</main>
@@ -20,8 +60,42 @@ export function WorkspaceScreen() {
   const overlayRepo = overlay && 'repoId' in overlay ? workspace?.repositories.find((repo) => repo.id === overlay.repoId) : undefined;
   const moving = overlay?.type === 'move' ? visible.find((session) => session.id === overlay.sessionId) : undefined;
   const closeOverlay = () => setOverlay(undefined);
+  const selectedRepos = repoOrder.filter((id) => selection?.ids.includes(id));
+  const updateRepoSelection = (id: string, range: boolean, toggle: boolean) => {
+    if (!workspace) return;
+    setRepoSelection((previous) => {
+      const current = previous?.workspaceId === workspace.id ? previous : undefined;
+      const start = current?.anchor ? repoOrder.indexOf(current.anchor) : -1;
+      if (range && start >= 0) {
+        const end = repoOrder.indexOf(id);
+        return { workspaceId: workspace.id, active: true, anchor: current?.anchor,
+          ids: repoOrder.slice(Math.min(start, end), Math.max(start, end) + 1) };
+      }
+      const ids = repoOrder.filter((item) => current?.ids.includes(item));
+      return { workspaceId: workspace.id, active: true, anchor: id, ids: !toggle ? [id]
+        : ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id] };
+    });
+    setRepoMenu(null);
+  };
+  const finishRepoSelection = () => {
+    setRepoSelection(undefined);
+    selectionButton.current?.focus();
+  };
+  const selectAllRepositories = () => {
+    if (!workspace || !repoOrder.length) return;
+    setRepoMenu(null);
+    setCollapsedWorkspace(undefined);
+    setRepoSelection({ workspaceId: workspace.id, active: true, ids: repoOrder, anchor: selection?.anchor ?? repoOrder[0] });
+  };
   const selectWorkspace = async (id: string) => {
     setRepoMenu(null);
+    if (id === workspace?.id) {
+      setCollapsedWorkspace((previous) => previous === id ? undefined : id);
+      return;
+    }
+    setCollapsedWorkspace(undefined);
+    setRepoSelection(undefined);
+    clearTerminalSelection();
     closeOverlay();
     try {
       await update((previous) => previous.activeWorkspace === id ? previous : { ...previous, activeWorkspace: id });
@@ -38,12 +112,20 @@ export function WorkspaceScreen() {
     onClone: cloneRepository,
   };
 
-  return <div className={shellClass}>
+  const leaveTerminalHeaders = (event: { target: EventTarget }) => {
+    if (selectedTerminals.length && event.target instanceof Element && !event.target.closest('.session-header')) {
+      clearTerminalSelection();
+    }
+  };
+
+  return <div className={shellClass} data-sidebar-hidden={config.sidebarHidden} data-agent-open={agentOpen}
+    onPointerDownCapture={leaveTerminalHeaders} onFocusCapture={leaveTerminalHeaders}>
     <WorkspaceToolbar sidebarHidden={config.sidebarHidden} folders={folders}
       layout={config.layout} gridSize={visible.length ? (maximized ? '1 × 1' : layoutText) : undefined}
-      historyRepo={selectedRepo}
+      hasHistory={config.workspaces.some((item) => item.repositories.length > 0)}
+      shutdown={shutdown.status} shutdownPending={shutdown.pending} onToggleShutdown={() => { void shutdown.toggle(); }}
       onToggleSidebar={() => { void update((previous) => ({ ...previous, sidebarHidden: !previous.sidebarHidden })); }}
-      onHistory={() => { if (selectedRepo) openOverlay('history', selectedRepo); }}
+      onHistory={() => setOverlay({ type: 'history' })}
       onLayout={(layout) => {
         setMaximized(null);
         void update((previous) => ({ ...previous, layout }));
@@ -52,140 +134,208 @@ export function WorkspaceScreen() {
         if (selected) void addSession(selectedRepo, selected.name, selected.cwd, 'codex');
         else openOverlay('new', selectedRepo);
       } : undefined}
+      agentOpen={agentOpen} onToggleAgent={() => {
+        setAgentOpen(!agentOpen);
+        if (!agentOpen) setAgentFocus((value) => value + 1);
+      }}
       onSettings={() => setOverlay({ type: 'settings' })} />
-    {!config.sidebarHidden && <aside className="sidebar" aria-label="Workspace sidebar">
+    <aside className="sidebar" aria-label="Workspace sidebar" inert={config.sidebarHidden}
+      onKeyDown={(event) => {
+        if (event.key.toLowerCase() === 'a' && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && repoOrder.length) {
+          event.preventDefault();
+          if (!removingRepositories && !event.repeat) selectAllRepositories();
+        }
+      }}>
       <div className="sidebar-heading"><span>Workspaces</span><button className="icon-button" title="New workspace" aria-label="New workspace"
         onClick={() => setOverlay({ type: 'workspace' })}><Plus /></button></div>
       <div className="sidebar-tree">
         {config.workspaces.map((item) => <div className="workspace-group" key={item.id}>
           <button className={'workspace-row' + (item.id === workspace?.id ? ' current' : '')}
-            aria-expanded={item.id === workspace?.id}
+            aria-expanded={item.id === workspace?.id && item.id !== collapsedWorkspace}
             onClick={() => { void selectWorkspace(item.id); }}>
-            {item.id === workspace?.id ? <ChevronDown /> : <ChevronRight />}<FolderClosed /><span>{item.name}</span>
+            <ChevronRight className="disclosure-chevron" /><FolderClosed /><span>{item.name}</span>
           </button>
-          {item.id === workspace?.id && item.repositories.map((repo) => <div className="repo-group" key={repo.id}>
-            <div className="repo-row">
-              <button className="tree-row repo-toggle" aria-expanded={repo.expanded} title={repo.path} onClick={() => {
-                void editRepo(repo.id, (value) => ({ ...value, expanded: !repo.expanded }));
-              }}>{repo.expanded ? <ChevronDown /> : <ChevronRight />}{repo.plainFolder ? <FolderClosed /> : <FolderGit2 />}<span>{repo.name}</span></button>
-              <button className="icon-button row-action" title={'New session in ' + repo.name} aria-label={'New session in ' + repo.name}
-                onClick={() => { void addSession(repo, repo.name, repo.path, 'codex'); }}><Plus /></button>
-              <button className="icon-button row-action" title={repo.name + ' actions'} aria-label={repo.name + ' actions'}
-                aria-expanded={repoMenu === repo.id} onClick={() => {
-                  setRepoMenu(repoMenu === repo.id ? null : repo.id);
-                  if (repoMenu !== repo.id && !repo.plainFolder) void refreshTrees(repo);
-                }}><Ellipsis /></button>
-            </div>
-            {repo.expanded && <div className="repo-children">
-              {visible.filter((session) => session.repoId === repo.id).map((session) => {
-                const status = states[session.id]?.status ?? 'idle';
-                return <button className={'tree-row session-row' + (selected?.id === session.id ? ' current' : '')} key={session.id}
-                  title={session.name + ' · ' + statusLabel[status]} onClick={() => focusTerminal(session.id)}>
-                  <StatusDot state={status} /><span>{session.name}</span>
-                </button>;
-              })}
-              <button className="tree-row muted" onClick={() => openOverlay('history', repo)}><History /><span>Previous sessions</span></button>
-            </div>}
-            {repoMenu === repo.id && <div className="repo-children repo-tools" aria-label={repo.name + ' actions'}>
-              {!repo.plainFolder && <details className="worktree-options">
-                <summary>Worktrees</summary>
-                {(trees[repo.id] ?? []).filter((tree) => tree.path !== repo.path && !tree.bare).map((tree) => <div className="repo-row" key={tree.path}>
-                  <button className="tree-row worktree-row" title={tree.path + (tree.dirty ? ' · Uncommitted changes' : '')}
-                    onClick={() => { setRepoMenu(null); void addSession(repo, tree.branch || fileName(tree.path), tree.path, 'codex'); }}><GitBranch /><span>{tree.branch || fileName(tree.path)}</span>
-                    {tree.dirty && <span className="dirty-mark" aria-label="Uncommitted changes" />}
-                  </button>
-                  <button className="icon-button row-action" title="Remove worktree" aria-label={'Remove worktree ' + fileName(tree.path)}
-                    disabled={!!tree.locked} onClick={() => { void removeWorktree(repo, tree); }}><Trash2 /></button>
-                </div>)}
-                <button className="tree-row" onClick={() => openOverlay('worktree', repo)}><GitFork /><span>New worktree</span></button>
-              </details>}
-              {!repo.plainFolder && selected?.repoId === repo.id && <button className="tree-row" onClick={() => {
-                setRepoMenu(null);
-                void refreshTrees(repo);
-                setOverlay({ type: 'move', repoId: repo.id, sessionId: selected.id });
-              }}><GitBranch /><span>Change session checkout</span></button>}
-              <button className="tree-row" onClick={() => openOverlay('new', repo)}><Plus /><span>Configure session</span></button>
-              <button className="tree-row" onClick={() => openOverlay('repo', repo)}><Settings /><span>Repository settings</span></button>
-            </div>}
-          </div>)}
+          <Presence open={item.id === workspace?.id && item.id !== collapsedWorkspace} variant="fold">
+            {item.repositories.map((repo) => <div className="repo-group" key={repo.id}>
+              <div className="repo-row" data-selected={selectedRepos.includes(repo.id) || undefined}>
+                <RepositoryRow repo={repo} selecting={selecting} selected={selectedRepos.includes(repo.id)}
+                  onExpand={() => {
+                    if (!selecting) {
+                      setRepoSelection({ workspaceId: item.id, ids: [], anchor: repo.id, active: false });
+                    }
+                    void editRepo(repo.id, (value) => ({ ...value, expanded: !value.expanded }));
+                  }}
+                  onSelect={(range, toggle) => updateRepoSelection(repo.id, range, toggle)} />
+                <button className="icon-button row-action" title={'New session in ' + repo.name} aria-label={'New session in ' + repo.name}
+                  onClick={() => { void addSession(repo, repo.name, repo.path, 'codex'); }}><Plus /></button>
+                <button className="icon-button row-action" title={repo.name + ' actions'} aria-label={repo.name + ' actions'}
+                  aria-expanded={repoMenu === repo.id} onClick={() => {
+                    setRepoMenu(repoMenu === repo.id ? null : repo.id);
+                    if (repoMenu !== repo.id && !repo.plainFolder) void refreshTrees(repo);
+                  }}><Ellipsis /></button>
+              </div>
+              <Presence open={repo.expanded} variant="fold"><div className="repo-children">
+                {visible.filter((session) => session.repoId === repo.id).map((session) => {
+                  const status = states[session.id]?.status ?? 'idle';
+                  return <button className={'tree-row session-row' + (selected?.id === session.id ? ' current' : '')} key={session.id}
+                    title={session.name + ' · ' + statusLabel[status]} onClick={() => focusTerminal(session.id)}>
+                    <StatusDot state={status} /><span>{session.name}</span>
+                  </button>;
+                })}
+                <button className="tree-row muted" onClick={() => openOverlay('history', repo)}><History /><span>Previous sessions</span></button>
+              </div></Presence>
+              <Presence open={repoMenu === repo.id} variant="fold"><div className="repo-children repo-tools" aria-label={repo.name + ' actions'}>
+                {!repo.plainFolder && <Disclosure className="worktree-options" label="Worktrees">
+                  {(trees[repo.id] ?? []).filter((tree) => tree.path !== repo.path && !tree.bare).map((tree) => <div className="repo-row" key={tree.path}>
+                    <button className="tree-row worktree-row" title={tree.path + (tree.dirty ? ' · Uncommitted changes' : '')}
+                      onClick={() => { setRepoMenu(null); void addSession(repo, tree.branch || fileName(tree.path), tree.path, 'codex'); }}><GitBranch /><span>{tree.branch || fileName(tree.path)}</span>
+                      {tree.dirty && <span className="dirty-mark" aria-label="Uncommitted changes" />}
+                    </button>
+                    <button className="icon-button row-action" title="Remove worktree" aria-label={'Remove worktree ' + fileName(tree.path)}
+                      disabled={!!tree.locked} onClick={() => { void removeWorktree(repo, tree); }}><Trash2 /></button>
+                  </div>)}
+                  <button className="tree-row" onClick={() => openOverlay('worktree', repo)}><GitFork /><span>New worktree</span></button>
+                </Disclosure>}
+                {!repo.plainFolder && selected?.repoId === repo.id && <button className="tree-row" onClick={() => {
+                  setRepoMenu(null);
+                  void refreshTrees(repo);
+                  setOverlay({ type: 'move', repoId: repo.id, sessionId: selected.id });
+                }}><GitBranch /><span>Change session checkout</span></button>}
+                <button className="tree-row" onClick={() => openOverlay('new', repo)}><Plus /><span>Configure session</span></button>
+                <button className="tree-row" onClick={() => openOverlay('repo', repo)}><Settings /><span>Repository settings</span></button>
+                <button className="tree-row" onClick={() => updateRepoSelection(repo.id, false, true)}><ListChecks /><span>{selectedRepos.includes(repo.id) ? 'Deselect' : 'Select'}</span></button>
+                <button className="tree-row" disabled={removingRepositories}
+                  onClick={() => { void removeRepositories([repo.id]); }}><FolderMinus /><span>Remove from workspace</span></button>
+              </div></Presence>
+            </div>)}
+          </Presence>
         </div>)}
       </div>
-      <footer className="sidebar-footer">
-        {workspace && <button className="text-button" disabled={folders.busy} onClick={() => { void openFolder(); }}><FolderPlus /> Add folder</button>}
-      </footer>
-    </aside>}
+      {workspace && <footer className="sidebar-footer" data-selecting={selecting}>
+        <div className="sidebar-footer-actions">
+          {selecting
+            ? <button className="text-button" aria-disabled={removingRepositories || selectedRepos.length === repoOrder.length}
+              onClick={() => {
+                if (!removingRepositories && selectedRepos.length < repoOrder.length) selectAllRepositories();
+              }}>Select all</button>
+            : <button className="text-button" disabled={folders.busy} onClick={() => { void openFolder(); }}><FolderPlus /> Add folder</button>}
+          {!!repoOrder.length && <button ref={selectionButton} className="text-button" aria-keyshortcuts={selecting ? 'Escape' : undefined}
+            title={selecting ? 'Clear selection (Esc)' : undefined} onClick={() => {
+            if (selecting) finishRepoSelection();
+            else {
+              setRepoMenu(null);
+              setCollapsedWorkspace(undefined);
+              setRepoSelection({ workspaceId: workspace.id, active: true, ids: [] });
+            }
+          }}>{selecting ? 'Clear selection' : 'Select'}</button>}
+        </div>
+        <Presence open={selecting && !!selectedRepos.length} variant="fold">
+          <div className="repository-batch-actions">
+            <button type="button" disabled={removingRepositories} onClick={() => setCleanup({ workspaceId: workspace.id, ids: selectedRepos })}>
+              <Trash2 /> {selectedRepos.length === repoOrder.length ? 'Clean all' : `Clean selected (${selectedRepos.length})`}
+            </button>
+            <button className="sidebar-remove" disabled={removingRepositories}
+              onClick={async () => {
+                if (await removeRepositories(selectedRepos)) {
+                  setRepoSelection((previous) => previous === selection ? undefined : previous);
+                }
+              }}><FolderMinus /> {removingRepositories ? 'Removing…' : `Remove selected (${selectedRepos.length})`}</button>
+          </div>
+        </Presence>
+      </footer>}
+    </aside>
     <main className="workspace" ref={workspaceSurface}>
       {error && <div className="workspace-error" role="alert"><span>{error}</span><button className="icon-button" aria-label="Dismiss error" onClick={() => setError('')}><X /></button></div>}
-      {!visible.length && <section className="workspace-empty" aria-label="Start in a folder">
-        <div className="folder-launcher">
-          <FolderActions {...folders} />
-          {recent.length > 0 && <section className="recent-repositories" aria-labelledby="recent-repositories-heading">
-            <h2 id="recent-repositories-heading">Recent repositories</h2>
-            <ul>
-              {recent.map((repo) => <li key={repo.path}>
-                <button type="button" className="text-button" title={repo.path} disabled={folders.busy}
-                  onClick={() => { void openFolder(true, repo.path); }}>
-                  <FolderGit2 /><span>{repo.name}</span>
-                </button>
-              </li>)}
-            </ul>
-          </section>}
+      <div className="workspace-deck">
+        <Presence open={!visible.length} variant="pane" className="workspace-home">
+          <section className="workspace-empty" aria-label="Start in a folder">
+            <div className="folder-launcher">
+              <FolderActions {...folders} />
+              {recent.length > 0 && <section className="recent-repositories" aria-labelledby="recent-repositories-heading">
+                <h2 id="recent-repositories-heading">Recent repositories</h2>
+                <ul>
+                  {recent.map((repo) => <li key={repo.path}>
+                    <button type="button" className="text-button" title={repo.path} disabled={folders.busy}
+                      onClick={() => { void openFolder(true, repo.path); }}>
+                      <FolderGit2 /><span>{repo.name}</span>
+                    </button>
+                  </li>)}
+                </ul>
+              </section>}
+            </div>
+          </section>
+        </Presence>
+        <div className="grid-wrap">
+          <Grid layout={config.layout} width={width} maximized={maximized} split={config.split}
+            sidebarHidden={config.sidebarHidden} hasError={!!error}
+            onSplit={(key, value) => update((previous) => ({ ...previous, split: { ...previous.split, [key]: value } }))}
+            onReorder={reorderSession}
+            items={groups.flat().flatMap((session) => {
+              const repo = config.workspaces.find((item) => item.id === session.workspaceId)?.repositories.find((item) => item.id === session.repoId);
+              if (!repo) return [];
+              const inView = session.workspaceId === workspace?.id;
+              const position = visibleOrder.get(session.id) ?? -1;
+              const earlier = position > 0 ? visible[position - 1]?.id : undefined;
+              const later = position >= 0 ? visible[position + 1]?.id : undefined;
+              return [{ id: session.id, group: repo.id, visible: inView, active: selected?.id === session.id, content: <SessionPanel session={session} repo={repo} request={launches[session.id]}
+                selected={selectedTerminals.includes(session)}
+                live={states[session.id]} preferences={config.preferences} requestedView={sessionViews[session.id]}
+                terminalFocus={terminalFocus?.id === session.id ? terminalFocus.request : undefined}
+                visible={inView && (!maximized || maximized === session.id)} maximized={maximized === session.id} composer={composing === session.id}
+                onMoveEarlier={earlier ? () => reorderSession(session.id, earlier) : undefined}
+                onMoveLater={later ? () => reorderSession(session.id, later) : undefined}
+                onFocus={() => focusSession(session.id)}
+                onMaximize={() => setMaximized((value) => value === session.id ? null : session.id)}
+                onClose={() => { void closeSession(session); }}
+                onSwitchBranch={(branch, checkout) => switchBranch(session, branch, checkout)}
+                onLaunchSettled={(message) => finishLaunch(session.id, message)}
+                onLaunch={(mode, threadId) => { void launch(session, mode, threadId); }}
+                onComposer={() => toggleComposer(session.id)} /> }];
+            })} />
         </div>
-      </section>}
-      <div className={'grid-wrap' + (!visible.length ? ' no-visible-panels' : '')}>
-        <Grid layout={config.layout} width={width} maximized={maximized} split={config.split}
-          onSplit={(key, value) => { void update((previous) => ({ ...previous, split: { ...previous.split, [key]: value } })); }}
-          onReorder={reorderSession}
-          items={groups.flat().flatMap((session) => {
-            const repo = config.workspaces.find((item) => item.id === session.workspaceId)?.repositories.find((item) => item.id === session.repoId);
-            if (!repo) return [];
-            const inView = session.workspaceId === workspace?.id;
-            const position = visibleOrder.get(session.id) ?? -1;
-            const earlier = position > 0 ? visible[position - 1]?.id : undefined;
-            const later = position >= 0 ? visible[position + 1]?.id : undefined;
-            return [{ id: session.id, group: repo.id, visible: inView, content: <SessionPanel session={session} repo={repo} request={launches[session.id]}
-              live={states[session.id]} preferences={config.preferences} active={selected?.id === session.id}
-              terminalFocus={terminalFocus?.id === session.id ? terminalFocus.request : undefined}
-              visible={inView && (!maximized || maximized === session.id)} maximized={maximized === session.id} composer={composing === session.id}
-              onMoveEarlier={earlier ? () => reorderSession(session.id, earlier) : undefined}
-              onMoveLater={later ? () => reorderSession(session.id, later) : undefined}
-              onFocus={() => focusSession(session.id)}
-              onMaximize={() => setMaximized((value) => value === session.id ? null : session.id)}
-              onClose={() => { void closeSession(session); }}
-              onSwitchBranch={(branch, checkout) => switchBranch(session, branch, checkout)}
-              onLaunchSettled={(message) => finishLaunch(session.id, message)}
-              onLaunch={(mode, threadId) => { void launch(session, mode, threadId); }}
-              onComposer={() => toggleComposer(session.id)} /> }];
-          })} />
       </div>
     </main>
-    {overlay?.type === 'workspace' && <NameDialog title="New workspace" label="Name" onClose={closeOverlay} onSave={(name) => {
-      const id = crypto.randomUUID();
-      void update((previous) => ({ ...previous, activeWorkspace: id, workspaces: [...previous.workspaces, { id, name, repositories: [] }] }))
-        .then(() => setMaximized(null), () => undefined);
-      closeOverlay();
-    }} />}
-    {overlay?.type === 'settings' && <PreferencesDialog value={config.preferences} onClose={closeOverlay} onSave={(preferences) => {
-      void update((previous) => ({ ...previous, preferences })); closeOverlay();
-    }} />}
-    {overlay?.type === 'repo' && overlayRepo && <RepositoryDialog repo={overlayRepo} onClose={closeOverlay}
-      onSave={(settings) => { void editRepo(overlayRepo.id, (repo) => ({ ...repo, settings })); closeOverlay(); }} />}
-    {overlay?.type === 'new' && overlayRepo && workspace && <NewSessionDialog repo={overlayRepo}
-      repositories={workspace.repositories} worktrees={trees[overlayRepo.id] ?? []}
-      cwd={overlayRepo.path} onSelectRepo={(repo) => openOverlay('new', repo)}
-      onClose={closeOverlay} onSave={(name, path, mode) => { void addSession(overlayRepo, name, path, mode); }} />}
-    {overlay?.type === 'move' && overlayRepo && moving && <MoveSessionDialog repo={overlayRepo} worktrees={trees[overlayRepo.id] ?? []}
-      session={moving} onClose={closeOverlay} onSave={(path) => { void moveSession(moving, path); }} />}
-    {overlay?.type === 'worktree' && overlayRepo && <WorktreeDialog repo={overlayRepo} onClose={closeOverlay} onCreated={(path) => {
-      closeOverlay();
-      void refreshTrees(overlayRepo);
-      void addSession(overlayRepo, fileName(path), path, 'codex');
-    }} />}
-    {overlay?.type === 'history' && overlayRepo && <HistoryDialog repo={overlayRepo}
-      cwds={[...new Set([overlayRepo.path, ...overlayRepo.historyPaths, ...(trees[overlayRepo.id] ?? []).map((tree) => tree.path),
-        ...config.sessions.filter((session) => session.repoId === overlayRepo.id).map((session) => session.cwd)])]}
-      onClose={closeOverlay} onNew={() => { void addSession(overlayRepo, overlayRepo.name, overlayRepo.path, 'codex'); }}
-      onOpen={(thread: HistoryThread, fork) => { void addSession(overlayRepo,
-        (thread.name || thread.preview || fileName(thread.cwd)).split('\n')[0]!.slice(0, 80), thread.cwd, 'codex', thread.id, fork); }} />}
+    <AgentPanel open={agentOpen} focusRequest={agentFocus} preferences={config.preferences}
+      request={launches[COMARCHY_AGENT_ID]} live={states[COMARCHY_AGENT_ID]}
+      onHide={() => {
+        setAgentOpen(false);
+        document.getElementById('comarchy-agent-toggle')?.focus();
+      }}
+      onStart={() => { void launch({ id: COMARCHY_AGENT_ID }, 'codex'); }}
+      onLaunchSettled={(message) => finishLaunch(COMARCHY_AGENT_ID, message)} />
+    <Presence open={!!cleanup} variant="dialog">
+      {cleanup && <CleanupDialog {...cleanup} onClose={() => setCleanup(undefined)} />}
+    </Presence>
+    <Presence open={!!overlay} variant="dialog">
+      {overlay?.type === 'workspace' && <NameDialog title="New workspace" label="Name" onClose={closeOverlay} onSave={(name) => {
+        const id = crypto.randomUUID();
+        void update((previous) => ({ ...previous, activeWorkspace: id, workspaces: [...previous.workspaces, { id, name, repositories: [] }] }))
+          .then(() => setMaximized(null), () => undefined);
+        closeOverlay();
+      }} />}
+      {overlay?.type === 'settings' && <PreferencesDialog value={config.preferences} onClose={closeOverlay} onSave={(preferences) => {
+        void update((previous) => ({ ...previous, preferences })); closeOverlay();
+      }} />}
+      {overlay?.type === 'repo' && overlayRepo && <RepositoryDialog repo={overlayRepo} onClose={closeOverlay}
+        onSave={(settings) => { void editRepo(overlayRepo.id, (repo) => ({ ...repo, settings })); closeOverlay(); }} />}
+      {overlay?.type === 'new' && overlayRepo && workspace && <NewSessionDialog repo={overlayRepo}
+        repositories={workspace.repositories} worktrees={trees[overlayRepo.id] ?? []}
+        cwd={overlayRepo.path} onSelectRepo={(repo) => openOverlay('new', repo)}
+        onClose={closeOverlay} onSave={(name, path, mode) => { void addSession(overlayRepo, name, path, mode); }} />}
+      {overlay?.type === 'move' && overlayRepo && moving && <MoveSessionDialog repo={overlayRepo} worktrees={trees[overlayRepo.id] ?? []}
+        session={moving} onClose={closeOverlay} onSave={(path) => { void moveSession(moving, path); }} />}
+      {overlay?.type === 'worktree' && overlayRepo && <WorktreeDialog repo={overlayRepo} onClose={closeOverlay} onCreated={(path) => {
+        closeOverlay();
+        void refreshTrees(overlayRepo);
+        void addSession(overlayRepo, fileName(path), path, 'codex');
+      }} />}
+      {overlay?.type === 'history' && <HistoryDialog workspaces={config.workspaces} sessions={config.sessions}
+        initialRepoId={overlay.repoId} onClose={closeOverlay}
+        onNew={(repo, workspaceId) => { void addSession(repo, repo.name, repo.path, 'codex', null, false, undefined, workspaceId); }}
+        onOpen={(repo, workspaceId, thread, fork) => {
+          const name = (thread.name || thread.preview || fileName(thread.cwd)).split('\n')[0]!.slice(0, 80);
+          void addSession(repo, name, thread.cwd, 'codex', thread.id, fork, undefined, workspaceId);
+        }} />}
+    </Presence>
   </div>;
 }

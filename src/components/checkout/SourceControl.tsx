@@ -5,6 +5,7 @@ import { checkoutFileName } from '../../shared/utils/files';
 import { ChangeMark } from './ChangeMark';
 import { CodeView } from './CodeView';
 import { FileIcon } from './FileIcon';
+import { Presence } from '../motion/Presence';
 import '../../shared/styles/checkout.css';
 
 const groups = [
@@ -50,31 +51,33 @@ export function SourceControl({ cwd }: { cwd: string }) {
         <option value="history">Commit history</option>
       </select>
     </form>
-    {mode && <form className="checkout-toolbar checkout-form" onSubmit={(event) => {
-      event.preventDefault();
-      if (mode === 'createBranch' && newBranch.trim()) {
-        void run({ kind: 'createBranch', branch: newBranch.trim() }).then((success) => {
-          if (success) { setMode(undefined); setNewBranch(''); }
-        });
-      } else if (mode === 'compare' && branch) {
-        void run({ kind: 'compare', branch }, { title: `Changes from the merge base to ${branch}`, diff: true });
-      }
-    }}>
-      {mode === 'createBranch'
-        ? <input aria-label="New branch name" autoCapitalize="none" autoCorrect="off" spellCheck={false}
-            placeholder="New branch name" value={newBranch} onChange={(event) => setNewBranch(event.target.value)} />
-        : <select className="checkout-branch-select" aria-label="Target branch" value={branch} onChange={(event) => setBranch(event.target.value)}>
-            <option value="" disabled>Select branch</option>
-            {branches.filter((name) => name !== snapshot?.branch).map((name) => <option key={name}>{name}</option>)}
-          </select>}
-      <button type="submit" disabled={mode === 'createBranch' ? locked || !newBranch.trim() : busy || !branch}>
-        {mode === 'createBranch' ? 'Create' : 'Compare'}
-      </button>
-      <button type="button" className="icon-button" title="Cancel branch action" aria-label="Cancel branch action" onClick={() => setMode(undefined)}><X /></button>
-    </form>}
+    <Presence open={!!mode} variant="fold">
+      {mode && <form className="checkout-toolbar checkout-form" onSubmit={(event) => {
+        event.preventDefault();
+        if (mode === 'createBranch' && newBranch.trim()) {
+          void run({ kind: 'createBranch', branch: newBranch.trim() }).then((success) => {
+            if (success) { setMode(undefined); setNewBranch(''); }
+          });
+        } else if (mode === 'compare' && branch) {
+          void run({ kind: 'compare', branch }, { title: `Changes from the merge base to ${branch}`, diff: true });
+        }
+      }}>
+        {mode === 'createBranch'
+          ? <input aria-label="New branch name" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+              placeholder="New branch name" value={newBranch} onChange={(event) => setNewBranch(event.target.value)} />
+          : <select className="checkout-branch-select" aria-label="Target branch" value={branch} onChange={(event) => setBranch(event.target.value)}>
+              <option value="" disabled>Select branch</option>
+              {branches.filter((name) => name !== snapshot?.branch).map((name) => <option key={name}>{name}</option>)}
+            </select>}
+        <button type="submit" disabled={mode === 'createBranch' ? locked || !newBranch.trim() : busy || !branch}>
+          {mode === 'createBranch' ? 'Create' : 'Compare'}
+        </button>
+        <button type="button" className="icon-button" title="Cancel branch action" aria-label="Cancel branch action" onClick={() => setMode(undefined)}><X /></button>
+      </form>}
+    </Presence>
     {snapshot?.locked && <div className="checkout-note" role="status">Git is using an index lock. Wait for it to finish.</div>}
     {(failure || statusError) && <div className="checkout-note checkout-failure" role="alert">{failure || statusError}</div>}
-    {feedback && <div className="checkout-note" role="status">{feedback}</div>}
+    {feedback && <div className="checkout-note motion-reveal" role="status" key={feedback}>{feedback}</div>}
     <div className={'checkout-split' + (detail ? ' checkout-has-detail' : '')}>
       <div className="checkout-list" aria-label="Changed files">
         {snapshot?.changes.length === 0 && !snapshot.truncated && <div className="checkout-note">Working tree clean</div>}
@@ -106,13 +109,17 @@ export function SourceControl({ cwd }: { cwd: string }) {
           </section>;
         })}
       </div>
-      {detail && <section className="checkout-detail" aria-label={detail.title}>
-        <div className="checkout-detail-header">
-          <span title={detail.title}>{detail.title}</span>
-          <button type="button" className="icon-button" title="Close details" aria-label="Close details" onClick={() => setDetail(undefined)}><X /></button>
-        </div>
-        <CodeView reply={detail.reply} diff={detail.diff} />
-      </section>}
+      <Presence open={!!detail} variant="pane" className="checkout-detail-pane">
+        {detail && <section className="checkout-detail" aria-label={detail.title}>
+          <div className="checkout-detail-header">
+            <span title={detail.title}>{detail.title}</span>
+            <button type="button" className="icon-button" title="Close details" aria-label="Close details" onClick={() => setDetail(undefined)}><X /></button>
+          </div>
+          <div className="checkout-preview-content motion-reveal" key={detail.title}>
+            <CodeView reply={detail.reply} diff={detail.diff} />
+          </div>
+        </section>}
+      </Presence>
     </div>
   </div>;
 }
