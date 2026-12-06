@@ -6,6 +6,7 @@ import { workspaceConnector } from '../connectors/workspaceConnector';
 import { useEffect, useRef, useState } from 'react';
 import { blankSettings } from '../shared/utils/workspace';
 import { fileName } from '../shared/utils/files';
+import { COMARCHY_AGENT_ID } from '../shared/types/workspace';
 import type { Config, LaunchMode, LaunchRequest, LiveState, Repository, Session, Tab, TerminalSnapshot, WorkspaceFolder, Worktree } from '../shared/types/workspace';
 
 const isMac = /Mac/.test(navigator.platform);
@@ -104,6 +105,7 @@ export function useWorkspace() {
       current.current = restored;
       setConfig(restored);
       const ids = new Set(loaded.sessions.map(({ id }) => id));
+      ids.add(COMARCHY_AGENT_ID);
       for (const id of generations.current.keys()) {
         if (!ids.has(id)) generations.current.delete(id);
       }
@@ -287,7 +289,7 @@ export function useWorkspace() {
     }));
   }
 
-  async function launch(session: Session, mode: LaunchMode, threadId: string | null = null, fork = false) {
+  async function launch(session: Pick<Session, 'id'>, mode: LaunchMode, threadId: string | null = null, fork = false) {
     if (starting.current.has(session.id)) return;
     starting.current.add(session.id);
     let requested = false;
@@ -298,7 +300,7 @@ export function useWorkspace() {
       const key = crypto.randomUUID();
       generations.current.set(session.id, key);
       setLaunches((previous) => ({ ...previous, [session.id]: { mode, threadId, fork, key } }));
-      focusTerminal(session.id);
+      if (session.id !== COMARCHY_AGENT_ID) focusTerminal(session.id);
     } catch (reason) { setError(String(reason)); }
     finally { if (!requested) starting.current.delete(session.id); }
   }
@@ -368,12 +370,12 @@ export function useWorkspace() {
     }
     starting.current.add(session.id);
     try {
-      if (!await terminalConnector.stop(session.id, true)) {
+      if (!await terminalConnector.stop(session.id, true, true)) {
         const confirmed = await desktopConnector.confirm('Close this terminal and stop the active Codex prompt?', {
           title: session.name, kind: 'warning', okLabel: 'Close session', cancelLabel: 'Cancel',
         });
         if (!confirmed) return false;
-        await terminalConnector.stop(session.id);
+        await terminalConnector.stop(session.id, false, true);
       }
       setLaunches((previous) => { const next = { ...previous }; delete next[session.id]; return next; });
       setStates((previous) => { const next = { ...previous }; delete next[session.id]; return next; });
@@ -444,7 +446,7 @@ export function useWorkspace() {
   }
 
   async function stopSession(session: Session) {
-    await terminalConnector.stop(session.id);
+    await terminalConnector.stop(session.id, false, true);
     setLaunches((previous) => { const next = { ...previous }; delete next[session.id]; return next; });
     setStates((previous) => { const next = { ...previous }; delete next[session.id]; return next; });
     setComposing((previous) => previous === session.id ? null : previous);

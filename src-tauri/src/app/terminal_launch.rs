@@ -16,7 +16,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{atomic::Ordering, Arc, Mutex},
 };
 use tauri::{
@@ -33,6 +33,7 @@ pub(super) enum Mode {
 }
 
 const MAX_TERMINALS: usize = 6;
+pub(super) const AGENT_ID: &str = "comarchy-agent";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -126,6 +127,9 @@ pub(super) fn launch_locked(
     check_launch(&running, &ptys, &request)?;
     running.activity.fetch_add(1, Ordering::Relaxed);
     let (mut launch, lease, preferences) = prepare_launch(app, &request)?;
+    let instructions = (request.id == AGENT_ID)
+        .then(agent_instructions)
+        .transpose()?;
     let TerminalRequest {
         id,
         token,
@@ -152,7 +156,7 @@ pub(super) fn launch_locked(
             },
         );
     if mode == Mode::Codex {
-        configure_codex(app, &id, &token, &mut launch, &preferences);
+        configure_codex(app, &id, &token, &mut launch, &preferences, instructions);
         if let Some(thread) = thread_id {
             launch.args.push(thread.into());
         }
@@ -229,7 +233,11 @@ fn check_launch(
     {
         return Err("This terminal is already running.".into());
     }
-    if sessions.len() >= MAX_TERMINALS {
+    if request.id == AGENT_ID {
+        if request.mode != Mode::Codex || request.thread_id.is_some() || request.fork {
+            return Err("Start a new Codex conversation in Comarchy Agent.".into());
+        }
+    } else if sessions.keys().filter(|id| id.as_str() != AGENT_ID).count() >= MAX_TERMINALS {
         return Err(
             "Stop a terminal before opening another. Six terminals can run at once.".into(),
         );
@@ -241,26 +249,28 @@ fn prepare_launch(
     app: &AppHandle,
     request: &TerminalRequest,
 ) -> Result<(Launch, CheckoutLease, Preferences), String> {
-    let (repo_path, plain_folder, cwd, settings, preferences) =
-        app.state::<WorkspaceStore>().read(|config| {
-            let (session, repository) = config.session_repository(&request.id)?;
-            Ok::<_, String>((
-                repository.path.clone(),
-                repository.plain_folder,
-                session.cwd.clone(),
-                repository.settings.clone(),
-                config.preferences.clone(),
-            ))
-        })?;
-    let cwd = if plain_folder {
-        let cwd = cwd.canonicalize().map_err(|error| error.to_string())?;
-        if cwd != repo_path || !cwd.is_dir() {
-            return Err("Session folder changed. Choose it again with Open from Folder.".into());
-        }
-        cwd
-    } else {
-        checkout::git::same_checkout_family(&repo_path, &cwd)?
-    };
+    if request.id == AGENT_ID {
+        let preferences = app
+            .state::<WorkspaceStore>()
+            .read(|config| config.preferences.clone());
+        let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+        let cwd = agent_directory(&executable)
+            .ok_or("Comarchy's installation folder is unavailable.")?
+            .canonicalize()
+            .map_err(|error| format!("Could not open Comarchy's installation folder: {error}"))?;
+        let lease = app.state::<CheckoutState>().protect(&cwd)?;
+        let program = installed_codex(&preferences.codex_path)?;
+        let launch = Launch {
+            program,
+            args: Vec::new(),
+            cwd,
+            rows: request.rows,
+            cols: request.cols,
+            env: Default::default(),
+        };
+        return Ok((launch, lease, preferences));
+    }
+    let (cwd, settings, preferences) = session_checkout(app, &request.id)?;
     let checkout = app.state::<CheckoutState>();
     let lease = if request.mode == Mode::Codex {
         checkout.protect(&cwd)?
@@ -290,6 +300,60 @@ fn prepare_launch(
         env,
     };
     Ok((launch, lease, preferences))
+}
+
+pub(super) fn session_checkout(
+    app: &AppHandle,
+    id: &str,
+) -> Result<(PathBuf, RepositorySettings, Preferences), String> {
+    let (repo_path, plain_folder, cwd, settings, preferences) =
+        app.state::<WorkspaceStore>().read(|config| {
+            let (session, repository) = config.session_repository(id)?;
+            Ok::<_, String>((
+                repository.path.clone(),
+                repository.plain_folder,
+                session.cwd.clone(),
+                repository.settings.clone(),
+                config.preferences.clone(),
+            ))
+        })?;
+    let cwd = if plain_folder {
+        let cwd = cwd.canonicalize().map_err(|error| error.to_string())?;
+        if cwd != repo_path || !cwd.is_dir() {
+            return Err("Session folder changed. Choose it again with Open from Folder.".into());
+        }
+        cwd
+    } else {
+        checkout::git::same_checkout_family(&repo_path, &cwd)?
+    };
+    Ok((cwd, settings, preferences))
+}
+
+fn agent_directory(executable: &Path) -> Option<&Path> {
+    // Source launches put the bundle in a build cache that is replaced on rebuild.
+    if let Some(source) = executable.ancestors().find(|path| {
+        executable.starts_with(path.join("src-tauri/target"))
+            && path.join("launch.command").is_file()
+    }) {
+        return Some(source);
+    }
+    executable
+        .ancestors()
+        .find(|path| path.extension().is_some_and(|ext| ext == "app"))
+        .unwrap_or(executable)
+        .parent()
+}
+
+fn agent_instructions() -> Result<String, String> {
+    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+    let cli = format!("'{}'", executable.to_string_lossy().replace('\'', "'\\''"));
+    Ok(format!(
+        "You are Comarchy Agent. Organize repositories and coordinate their Codex sessions. \
+         Use the starting directory as the default clone destination. Use the Comarchy CLI \
+         at {cli}. Run {cli} help to discover workspace, repo, session, and codex commands. \
+         For prompts across repositories, start or reuse one session per target and report each result. \
+         Before destructive work, preview the exact repositories and files affected and ask for confirmation."
+    ))
 }
 
 fn can_resume(
@@ -358,6 +422,7 @@ fn configure_codex(
     token: &str,
     launch: &mut Launch,
     preferences: &Preferences,
+    instructions: Option<String>,
 ) {
     // A remote TUI otherwise defaults to the App Server's working directory.
     launch.args.extend([
@@ -382,6 +447,7 @@ fn configure_codex(
             &launch.program,
             id,
             &launch.cwd,
+            instructions.clone(),
             Arc::new(move |state| publish(&handle, &event_id, &event_token, state, true)),
         )
     } else {
@@ -394,6 +460,14 @@ fn configure_codex(
     match route {
         Ok(endpoint) => launch.args.extend(["--remote".into(), endpoint.into()]),
         Err(reason) => {
+            if let Some(instructions) = instructions {
+                launch.args.extend([
+                    "--config".into(),
+                    format!("developer_instructions={}", serde_json::json!(instructions)).into(),
+                    "--config".into(),
+                    "approvals_reviewer=\"user\"".into(),
+                ]);
+            }
             let trust = app.state::<CodexManager>().trust_standalone_checkout(
                 &launch.program,
                 &launch.cwd,
@@ -436,6 +510,26 @@ fn supports_standalone(program: &std::path::Path) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn agent_starts_at_the_installation_or_source_launcher() {
+        assert_eq!(
+            agent_directory(Path::new(
+                "/Applications/Comarchy.app/Contents/MacOS/comarchy"
+            )),
+            Some(Path::new("/Applications"))
+        );
+        assert_eq!(
+            agent_directory(Path::new("/opt/comarchy/bin/comarchy")),
+            Some(Path::new("/opt/comarchy/bin"))
+        );
+        let source = tempfile::tempdir().unwrap();
+        std::fs::write(source.path().join("launch.command"), "").unwrap();
+        let executable = source
+            .path()
+            .join("src-tauri/target/launcher/hash/Comarchy.app/Contents/MacOS/comarchy");
+        assert_eq!(agent_directory(&executable), Some(source.path()));
+    }
 
     #[test]
     fn terminal_launch_accepts_existing_ipc_payload() {

@@ -56,7 +56,7 @@ pub(super) async fn dispatch(app: &AppHandle, command: &str, p: &Params) -> Resu
                             "Stop this terminal first, or pass --force to switch branches.".into(),
                         );
                     }
-                    terminals::stop_terminal(app.clone(), id.clone(), false).await?;
+                    terminals::stop_terminal(app.clone(), id.clone(), false, Some(true)).await?;
                 }
             }
             let cwd = checkout::branches::checkout_switch_branch(cwd, branch, checkout).await?;

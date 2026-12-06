@@ -57,6 +57,7 @@ impl CodexManager {
         executable: &Path,
         id: &str,
         cwd: &Path,
+        instructions: Option<String>,
         emit: Observe,
     ) -> Result<String, String> {
         let checkout = cwd.canonicalize().map_err(|error| error.to_string())?;
@@ -69,6 +70,7 @@ impl CodexManager {
             let route = Arc::new(Route {
                 server_path: server.path.clone(),
                 checkout,
+                instructions,
                 model: Mutex::new(ThreadState::default()),
                 sending: Mutex::new(()),
                 emit,

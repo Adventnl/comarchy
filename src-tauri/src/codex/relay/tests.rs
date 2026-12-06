@@ -5,13 +5,15 @@ use tokio_tungstenite::tungstenite::Message;
 #[test]
 fn relay_attaches_and_routes_messages_over_real_local_sockets() {
     tauri::async_runtime::block_on(async {
-        timeout(Duration::from_secs(5), exercise_relay())
-            .await
-            .expect("relay test timed out");
+        for instructions in [None, Some("Organize repositories.")] {
+            timeout(Duration::from_secs(5), exercise_relay(instructions))
+                .await
+                .expect("relay test timed out");
+        }
     });
 }
 
-async fn exercise_relay() {
+async fn exercise_relay(instructions: Option<&str>) {
     let directory = tempfile::tempdir_in("/tmp").unwrap();
     let checkout = directory.path().canonicalize().unwrap();
     let server_path = directory.path().join("server");
@@ -22,6 +24,7 @@ async fn exercise_relay() {
     let route = Arc::new(Route {
         server_path,
         checkout: checkout.clone(),
+        instructions: instructions.map(str::to_owned),
         model: Mutex::new(ThreadState::default()),
         sending: Mutex::new(()),
         emit: Arc::new(move |state| events.send(state).unwrap()),
@@ -33,11 +36,15 @@ async fn exercise_relay() {
     let (stream, _) = server_listener.accept().await.unwrap();
     let mut server = accept_async(stream).await.unwrap();
 
-    let request = json!({"id": 1, "method": "thread/start", "params": {"cwd": checkout}});
+    let mut request = json!({"id": 1, "method": "thread/start", "params": {"cwd": checkout}});
     terminal
         .send(Message::text(request.to_string()))
         .await
         .unwrap();
+    if let Some(instructions) = instructions {
+        request["params"]["developerInstructions"] = json!(instructions);
+        request["params"]["approvalsReviewer"] = json!("user");
+    }
     assert_eq!(
         json_message(&server.next().await.unwrap().unwrap()),
         Some(request)

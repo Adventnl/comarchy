@@ -4,6 +4,7 @@ mod commands;
 mod dispatch;
 mod lifecycle;
 mod power;
+mod program_output;
 mod session_events;
 mod terminal_launch;
 mod terminal_output;
@@ -32,6 +33,7 @@ pub(crate) fn run(show: bool, #[cfg(unix)] listener: crate::cli::Listener) -> ta
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_notification::init())
         .manage(Running::default())
+        .manage(program_output::Programs::default())
         .manage(power::Shutdown::default())
         .manage(CheckoutState::default())
         .manage(checkout::watch::CheckoutWatches::default())
@@ -50,6 +52,7 @@ pub(crate) fn run(show: bool, #[cfg(unix)] listener: crate::cli::Listener) -> ta
         .invoke_handler(tauri::generate_handler![
             commands::workspace_load,
             commands::workspace_save,
+            commands::workspace_clean_repositories,
             automation::workspace_terminals,
             automation::workspace_presentation,
             power::set_shutdown_when_idle,
@@ -60,6 +63,9 @@ pub(crate) fn run(show: bool, #[cfg(unix)] listener: crate::cli::Listener) -> ta
             terminals::resize_terminal,
             terminals::terminal_foreground,
             terminals::stop_terminal,
+            program_output::start_program,
+            program_output::read_program,
+            program_output::stop_program,
             commands::codex_send,
             commands::codex_history,
             terminal_launch::codex_can_resume,

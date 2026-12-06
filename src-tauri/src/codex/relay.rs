@@ -35,6 +35,7 @@ impl Drop for Relay {
 pub(super) struct Route {
     pub(super) server_path: PathBuf,
     pub(super) checkout: PathBuf,
+    pub(super) instructions: Option<String>,
     pub(super) model: Mutex<ThreadState>,
     pub(super) sending: Mutex<()>,
     pub(super) emit: Observe,
@@ -100,6 +101,11 @@ pub(super) async fn run_relay(listener: UnixListener, route: Arc<Route>) -> Resu
                 if let Some(mut value) = json_message(&message) {
                     if is_attachment(&value) {
                         attachments.insert(value["id"].to_string());
+                        if let Some(instructions) = &route.instructions {
+                            value["params"]["developerInstructions"] = json!(instructions);
+                            value["params"]["approvalsReviewer"] = json!("user");
+                            message = tokio_tungstenite::tungstenite::Message::text(value.to_string());
+                        }
                     } else if value["method"] == "turn/start"
                         && route.unattended.load(Ordering::Acquire)
                         && guide(&mut value["params"]["input"])

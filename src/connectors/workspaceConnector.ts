@@ -1,12 +1,14 @@
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { Config, LiveState, Presentation, Tab, TerminalSnapshot, WorkspaceFolder, Worktree } from '../shared/types/workspace';
+import type { CleanupProgress, Config, LiveState, Presentation, RepositoryCleanup, Tab, TerminalSnapshot, WorkspaceFolder, Worktree } from '../shared/types/workspace';
 
 export const workspaceConnector = {
   load: () =>
     invoke<Config>('workspace_load'),
   save: (config: Config) =>
     invoke<Config>('workspace_save', { config }),
+  cleanRepositories: (workspaceId: string, ids: string[], onProgress: (progress: CleanupProgress) => void, previews?: RepositoryCleanup[]) =>
+    invoke<RepositoryCleanup[]>('workspace_clean_repositories', { workspaceId, ids, previews, onProgress: new Channel(onProgress) }),
   terminals: () => invoke<TerminalSnapshot[]>('workspace_terminals'),
   onChange: (receive: (config: Config) => void) =>
     listen<Config>('workspace-changed', ({ payload }) => receive(payload)),

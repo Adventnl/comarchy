@@ -44,11 +44,13 @@ impl Running {
         }
     }
 
-    pub(super) fn retain_sessions(&self, config: &Config) {
-        self.output
-            .lock()
-            .unwrap()
-            .retain(|id, _| config.sessions.iter().any(|session| &session.id == id));
+    pub(super) fn retain_sessions(&self, app: &AppHandle, config: &Config) {
+        app.state::<super::program_output::Programs>()
+            .retain_sessions(config);
+        self.output.lock().unwrap().retain(|id, _| {
+            id == super::terminal_launch::AGENT_ID
+                || config.sessions.iter().any(|session| &session.id == id)
+        });
         let mut presentation = self.presentation.lock().unwrap();
         let contains = |id: &str| config.sessions.iter().any(|session| session.id == id);
         presentation.views.retain(|id, _| contains(id));

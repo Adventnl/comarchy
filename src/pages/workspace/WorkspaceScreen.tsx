@@ -1,7 +1,9 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ChevronRight, Ellipsis, FolderClosed, FolderGit2, FolderMinus, FolderPlus, GitBranch, GitFork, History, ListChecks, Plus, Settings, Trash2, X } from 'lucide-react';
 import { Grid, terminalRows } from '../../components/workspace/SessionGrid';
 import { FolderActions } from '../../components/workspace/FolderActions';
+import { CleanupDialog } from '../../components/workspace/CleanupDialog';
+import { AgentPanel } from '../../components/workspace/AgentPanel';
 import { RepositoryRow } from '../../components/workspace/RepositoryRow';
 import { hasNativeTitlebarOverlay, WorkspaceToolbar } from '../../components/workspace/WorkspaceToolbar';
 import { SessionPanel, StatusDot } from '../../components/session/SessionPanel';
@@ -9,6 +11,7 @@ import { MoveSessionDialog, NameDialog, NewSessionDialog, PreferencesDialog, Rep
 import { HistoryDialog } from '../../components/session/HistoryDialog';
 import { statusLabel } from '../../shared/utils/workspace';
 import { fileName } from '../../shared/utils/files';
+import { COMARCHY_AGENT_ID } from '../../shared/types/workspace';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { useShutdown } from '../../hooks/useShutdown';
 import { Disclosure } from '../../components/motion/Disclosure';
@@ -18,10 +21,37 @@ export function WorkspaceScreen() {
   const { config, folderOperation, cloneRepository, focusSession, focusTerminal, setMaximized, maximized: requestedMaximized, composing, launches, states, trees, overlay, setOverlay, repoMenu, setRepoMenu, error, setError, width, workspaceSurface, workspace, groups, visible, recent, selected, selectedRepo, selectedTerminals, clearTerminalSelection, update, refreshTrees, openOverlay, openFolder, editRepo, launch, addSession, closeSession, removeRepositories, removingRepositories, removeWorktree, switchBranch, moveSession, toggleComposer, terminalFocus, sessionViews, finishLaunch, reorderSession } = useWorkspace();
   const [repoSelection, setRepoSelection] = useState<{ workspaceId: string; ids: string[]; anchor?: string; active: boolean }>();
   const [collapsedWorkspace, setCollapsedWorkspace] = useState<string>();
+  const [cleanup, setCleanup] = useState<{ workspaceId: string; ids: string[] }>();
+  const [agentOpen, setAgentOpen] = useState(false);
+  const [agentFocus, setAgentFocus] = useState(0);
   const selectionButton = useRef<HTMLButtonElement>(null);
   const shutdown = useShutdown(hasNativeTitlebarOverlay, setError);
   const maximized = visible.some((session) => session.id === requestedMaximized) ? requestedMaximized : null;
   const shellClass = 'app-shell' + (hasNativeTitlebarOverlay ? ' native-titlebar-overlay' : '');
+  const repoOrder = workspace?.repositories.map(({ id }) => id) ?? [];
+  const selection = repoSelection?.workspaceId === workspace?.id ? repoSelection : undefined;
+  const selecting = !!selection?.active && repoOrder.length > 0;
+  useEffect(() => {
+    if (!selecting || cleanup || overlay) return;
+    function escape(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      setRepoSelection(undefined);
+      selectionButton.current?.focus();
+    }
+    function escapeTerminal(event: KeyboardEvent) {
+      if (event.key === 'Escape' && event.target instanceof Element && event.target.closest('.terminal-host') && !event.isComposing) {
+        escape(event);
+        if (event.defaultPrevented) event.stopPropagation();
+      }
+    }
+    document.addEventListener('keydown', escape);
+    document.addEventListener('keydown', escapeTerminal, true);
+    return () => {
+      document.removeEventListener('keydown', escape);
+      document.removeEventListener('keydown', escapeTerminal, true);
+    };
+  }, [selecting, cleanup, overlay]);
   if (!config) return <div className={shellClass}>
     <header className="window-toolbar" data-tauri-drag-region="true" />
     <main className="load-screen">{error || 'Opening workspace…'}</main>
@@ -30,9 +60,6 @@ export function WorkspaceScreen() {
   const overlayRepo = overlay && 'repoId' in overlay ? workspace?.repositories.find((repo) => repo.id === overlay.repoId) : undefined;
   const moving = overlay?.type === 'move' ? visible.find((session) => session.id === overlay.sessionId) : undefined;
   const closeOverlay = () => setOverlay(undefined);
-  const repoOrder = workspace?.repositories.map(({ id }) => id) ?? [];
-  const selection = repoSelection?.workspaceId === workspace?.id ? repoSelection : undefined;
-  const selecting = !!selection?.active && repoOrder.length > 0;
   const selectedRepos = repoOrder.filter((id) => selection?.ids.includes(id));
   const updateRepoSelection = (id: string, range: boolean, toggle: boolean) => {
     if (!workspace) return;
@@ -91,7 +118,7 @@ export function WorkspaceScreen() {
     }
   };
 
-  return <div className={shellClass} data-sidebar-hidden={config.sidebarHidden}
+  return <div className={shellClass} data-sidebar-hidden={config.sidebarHidden} data-agent-open={agentOpen}
     onPointerDownCapture={leaveTerminalHeaders} onFocusCapture={leaveTerminalHeaders}>
     <WorkspaceToolbar sidebarHidden={config.sidebarHidden} folders={folders}
       layout={config.layout} gridSize={visible.length ? (maximized ? '1 × 1' : layoutText) : undefined}
@@ -107,10 +134,13 @@ export function WorkspaceScreen() {
         if (selected) void addSession(selectedRepo, selected.name, selected.cwd, 'codex');
         else openOverlay('new', selectedRepo);
       } : undefined}
+      agentOpen={agentOpen} onToggleAgent={() => {
+        setAgentOpen(!agentOpen);
+        if (!agentOpen) setAgentFocus((value) => value + 1);
+      }}
       onSettings={() => setOverlay({ type: 'settings' })} />
     <aside className="sidebar" aria-label="Workspace sidebar" inert={config.sidebarHidden}
       onKeyDown={(event) => {
-        if (event.key === 'Escape' && selecting) finishRepoSelection();
         if (event.key.toLowerCase() === 'a' && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && repoOrder.length) {
           event.preventDefault();
           if (!removingRepositories && !event.repeat) selectAllRepositories();
@@ -181,7 +211,7 @@ export function WorkspaceScreen() {
           </Presence>
         </div>)}
       </div>
-      {workspace && <footer className="sidebar-footer">
+      {workspace && <footer className="sidebar-footer" data-selecting={selecting}>
         <div className="sidebar-footer-actions">
           {selecting
             ? <button className="text-button" aria-disabled={removingRepositories || selectedRepos.length === repoOrder.length}
@@ -189,21 +219,29 @@ export function WorkspaceScreen() {
                 if (!removingRepositories && selectedRepos.length < repoOrder.length) selectAllRepositories();
               }}>Select all</button>
             : <button className="text-button" disabled={folders.busy} onClick={() => { void openFolder(); }}><FolderPlus /> Add folder</button>}
-          {!!repoOrder.length && <button ref={selectionButton} className="text-button" onClick={() => {
+          {!!repoOrder.length && <button ref={selectionButton} className="text-button" aria-keyshortcuts={selecting ? 'Escape' : undefined}
+            title={selecting ? 'Clear selection (Esc)' : undefined} onClick={() => {
             if (selecting) finishRepoSelection();
             else {
               setRepoMenu(null);
               setCollapsedWorkspace(undefined);
               setRepoSelection({ workspaceId: workspace.id, active: true, ids: [] });
             }
-          }}>{selecting ? 'Done' : 'Select'}</button>}
+          }}>{selecting ? 'Clear selection' : 'Select'}</button>}
         </div>
-        {selecting && !!selectedRepos.length && <button className="sidebar-remove" disabled={removingRepositories}
-          onClick={async () => {
-            if (await removeRepositories(selectedRepos)) {
-              setRepoSelection((previous) => previous === selection ? undefined : previous);
-            }
-          }}><FolderMinus /> {removingRepositories ? 'Removing…' : `Remove selected (${selectedRepos.length})`}</button>}
+        <Presence open={selecting && !!selectedRepos.length} variant="fold">
+          <div className="repository-batch-actions">
+            <button type="button" disabled={removingRepositories} onClick={() => setCleanup({ workspaceId: workspace.id, ids: selectedRepos })}>
+              <Trash2 /> {selectedRepos.length === repoOrder.length ? 'Clean all' : `Clean selected (${selectedRepos.length})`}
+            </button>
+            <button className="sidebar-remove" disabled={removingRepositories}
+              onClick={async () => {
+                if (await removeRepositories(selectedRepos)) {
+                  setRepoSelection((previous) => previous === selection ? undefined : previous);
+                }
+              }}><FolderMinus /> {removingRepositories ? 'Removing…' : `Remove selected (${selectedRepos.length})`}</button>
+          </div>
+        </Presence>
       </footer>}
     </aside>
     <main className="workspace" ref={workspaceSurface}>
@@ -257,6 +295,17 @@ export function WorkspaceScreen() {
         </div>
       </div>
     </main>
+    <AgentPanel open={agentOpen} focusRequest={agentFocus} preferences={config.preferences}
+      request={launches[COMARCHY_AGENT_ID]} live={states[COMARCHY_AGENT_ID]}
+      onHide={() => {
+        setAgentOpen(false);
+        document.getElementById('comarchy-agent-toggle')?.focus();
+      }}
+      onStart={() => { void launch({ id: COMARCHY_AGENT_ID }, 'codex'); }}
+      onLaunchSettled={(message) => finishLaunch(COMARCHY_AGENT_ID, message)} />
+    <Presence open={!!cleanup} variant="dialog">
+      {cleanup && <CleanupDialog {...cleanup} onClose={() => setCleanup(undefined)} />}
+    </Presence>
     <Presence open={!!overlay} variant="dialog">
       {overlay?.type === 'workspace' && <NameDialog title="New workspace" label="Name" onClose={closeOverlay} onSave={(name) => {
         const id = crypto.randomUUID();

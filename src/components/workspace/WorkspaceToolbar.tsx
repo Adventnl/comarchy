@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FocusEvent, KeyboardEvent } from 'react';
-import { Check, ChevronDown, FolderOpen, History, LayoutGrid, PanelLeft, Plus, Settings } from 'lucide-react';
+import { Check, ChevronDown, FolderOpen, History, LayoutGrid, PanelLeft, PanelRight, Plus, Settings } from 'lucide-react';
 import type { Config, ShutdownStatus } from '../../shared/types/workspace';
 import { FolderActions, type FolderActionsProps } from './FolderActions';
 import { ShutdownControl } from './ShutdownControl';
@@ -20,6 +20,8 @@ interface WorkspaceToolbarProps {
   onHistory: () => void;
   onLayout: (layout: Config['layout']) => void;
   onNewSession: (() => void) | undefined;
+  agentOpen: boolean;
+  onToggleAgent: () => void;
   onSettings: () => void;
   shutdown: ShutdownStatus | undefined;
   shutdownPending: boolean;
@@ -28,7 +30,7 @@ interface WorkspaceToolbarProps {
 
 export function WorkspaceToolbar({
   sidebarHidden, folders, layout, gridSize, hasHistory,
-  onToggleSidebar, onHistory, onLayout, onNewSession, onSettings,
+  onToggleSidebar, onHistory, onLayout, onNewSession, agentOpen, onToggleAgent, onSettings,
   shutdown, shutdownPending, onToggleShutdown,
 }: WorkspaceToolbarProps) {
   const [picker, setPicker] = useState<Picker | null>(null);
@@ -120,6 +122,10 @@ export function WorkspaceToolbar({
         <button type="button" className="primary toolbar-new-session"
           onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); onNewSession?.(); }}><Plus /> New session</button>
       </div>
+      <button id="comarchy-agent-toggle" type="button" className="text-button toolbar-agent" title="Comarchy Agent"
+        aria-label="Comarchy Agent" aria-expanded={agentOpen} aria-controls="comarchy-agent-panel" onClick={onToggleAgent}>
+        <PanelRight /><span>Comarchy Agent</span>
+      </button>
     </div>
   </header>;
 }

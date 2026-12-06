@@ -63,17 +63,37 @@ pub(super) async fn stop_terminal(
     app: AppHandle,
     id: String,
     protect_prompt: bool,
+    stop_program: Option<bool>,
 ) -> Result<bool, String> {
     background(move || {
         let running = app.state::<Running>();
         let _operation = running.operations.lock().unwrap();
-        stop_locked(&app, &id, protect_prompt)
+        stop_locked(&app, &id, protect_prompt, stop_program.unwrap_or(false))
     })
     .await
 }
 
-pub(super) fn stop_locked(app: &AppHandle, id: &str, protect_prompt: bool) -> Result<bool, String> {
+pub(super) fn stop_locked(
+    app: &AppHandle,
+    id: &str,
+    protect_prompt: bool,
+    stop_program: bool,
+) -> Result<bool, String> {
     let running = app.state::<Running>();
+    if stop_program
+        && protect_prompt
+        && running
+            .sessions
+            .lock()
+            .unwrap()
+            .get(id)
+            .is_some_and(|session| session.state.status.has_active_prompt())
+    {
+        return Ok(false);
+    }
+    if stop_program {
+        app.state::<super::program_output::Programs>().stop(id)?;
+    }
     let (token, mut state) = {
         let mut sessions = running.sessions.lock().unwrap();
         let Some(session) = sessions.get_mut(id) else {

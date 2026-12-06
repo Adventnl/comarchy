@@ -25,7 +25,7 @@ session move id cwd:path --force:bool | Move a session to another checkout
 session reorder id target | Move a session or repository group to another position
 session maximize id | Maximize a session
 session restore id | Restore the session grid
-session view id tab | Select terminal, explorer, source-control, or branches
+session view id tab | Select terminal, explorer, source-control, branches, or output
 terminal list | List terminal generations and status
 terminal start id --mode --thread --fork:bool --rows:num --cols:num | Start a terminal in an existing session
 terminal stop id --force:bool | Stop a terminal and keep its session

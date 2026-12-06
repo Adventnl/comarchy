@@ -12,7 +12,7 @@ type Preview = { path: string } & (
 
 export function useExplorer(cwd: string) {
   const { snapshot, error, refresh, revision } = useCheckout(cwd);
-  const [showHidden, setHidden] = useState(false);
+  const [showHidden, setHidden] = useState(true);
   const [showIgnored, setIgnored] = useState(false);
   const [folders, setFolders] = useState(new Set<string>());
   const [selected, setSelected] = useState<string | null>(null);

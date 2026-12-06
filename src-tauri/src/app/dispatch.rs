@@ -171,6 +171,7 @@ async fn dispatch_runtime(app: &AppHandle, command: &str, p: &Params) -> Result<
                 let view: String = p.required("tab")?;
                 let title = match view.as_str() {
                     "terminal" => "Terminal",
+                    "output" => "Output",
                     "explorer" if !repo.plain_folder => "Explorer",
                     "source-control" if !repo.plain_folder => "Source Control",
                     "branches" if !repo.plain_folder => "Branches",
@@ -217,7 +218,7 @@ async fn dispatch_runtime(app: &AppHandle, command: &str, p: &Params) -> Result<
         "terminal stop" => {
             let id = id()?;
             automation::config(app).session_repository(&id)?;
-            if !terminals::stop_terminal(app.clone(), id, !force()?).await? {
+            if !terminals::stop_terminal(app.clone(), id, !force()?, None).await? {
                 return Err("A Codex prompt is active. Pass --force to stop it.".into());
             }
             Ok(Value::Null)

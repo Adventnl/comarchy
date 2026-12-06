@@ -467,3 +467,16 @@
 .checkout-document pre { overflow: auto; }
 .checkout-media:focus-visible,
 .checkout-document:focus-visible { outline-offset: -2px; }
+
+/* Keep the full disclosure hit area stable through pointer release. */
+button.checkout-file:not(:disabled):not([aria-disabled='true']):active { transform: none; }
+.checkout-chevron { pointer-events: none; }
+.checkout-file > .checkout-chevron .disclosure-chevron { transition-duration: 140ms; }
+.checkout-file[data-hidden-file] .checkout-file-name { color: var(--checkout-muted); }
+.checkout-file[data-hidden-file] > .checkout-type-icon { opacity: .7; }
+.explorer-children { animation: explorer-branch-in 140ms ease-out both; }
+
+@keyframes explorer-branch-in { from { opacity: .65; } }
+@media (prefers-reduced-motion: reduce) {
+  .explorer-children { animation: none; }
+}

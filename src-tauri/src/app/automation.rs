@@ -173,7 +173,7 @@ pub(super) fn remove_repositories(
             .retain(|repo| !ids.contains(&repo.id));
         Ok(())
     })?;
-    running.retain_sessions(&config(app));
+    running.retain_sessions(app, &config(app));
     Ok(ids)
 }
 
@@ -201,7 +201,7 @@ pub(super) fn remove_workspace(app: &AppHandle, id: &str, force: bool) -> Result
         }
         Ok(())
     })?;
-    running.retain_sessions(&config(app));
+    running.retain_sessions(app, &config(app));
     Ok(())
 }
 
@@ -390,7 +390,7 @@ fn stop_sessions<'a>(
         return Err("A Codex prompt is active. Pass --force to stop it.".into());
     }
     for id in ids {
-        if !stop_locked(app, id, !force)? {
+        if !stop_locked(app, id, !force, true)? {
             return Err(format!(
                 "A Codex prompt is active in {id}. Pass --force to stop it."
             ));
@@ -434,7 +434,7 @@ pub(super) fn close_sessions(
         config.sessions.retain(|session| !ids.contains(&session.id));
         Ok(ids)
     })?;
-    running.retain_sessions(&config(app));
+    running.retain_sessions(app, &config(app));
     Ok(removed)
 }
 
@@ -446,8 +446,8 @@ pub(super) fn move_session(
 ) -> Result<Session, String> {
     let running = app.state::<Running>();
     let _operation = running.operations.lock().unwrap();
-    let config = config(app);
-    let (session, repo) = config.session_repository(id)?;
+    let snapshot = config(app);
+    let (session, repo) = snapshot.session_repository(id)?;
     let cwd = resolve_checkout(repo, cwd)?;
     if cwd == session.cwd {
         return Ok(session.clone());
@@ -456,7 +456,7 @@ pub(super) fn move_session(
         return Err("Stop this terminal first, or pass --force to move it.".into());
     }
     stop_sessions(app, std::iter::once(session), force)?;
-    edit(app, |config| {
+    let moved = edit(app, |config| {
         let session = config
             .sessions
             .iter_mut()
@@ -467,7 +467,9 @@ pub(super) fn move_session(
         let session = session.clone();
         register_checkout(config, &session)?;
         Ok(session)
-    })
+    })?;
+    running.retain_sessions(app, &config(app));
+    Ok(moved)
 }
 
 pub(super) fn reorder(app: &AppHandle, source: &str, target: &str) -> Result<(), String> {

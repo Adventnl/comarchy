@@ -28,21 +28,22 @@ function TreeRow({ entry, depth, options, search = false }: { entry: FileEntry; 
     <button
       type="button"
       className={'checkout-file' + (selected ? ' selected' : '')}
+      data-hidden-file={entry.path.split('/').some((part) => part.startsWith('.')) || undefined}
       title={entry.path}
       style={{ paddingInlineStart: 5 + depth * 12 }}
       aria-expanded={entry.directory ? expanded : undefined}
       aria-pressed={entry.directory ? undefined : selected}
       onClick={() => entry.directory ? options.toggle(entry.path) : options.open(entry.path)}
     >
-      <span className="checkout-chevron">{entry.directory && <ChevronRight className="disclosure-chevron" />}</span>
+      <span className="checkout-chevron" aria-hidden="true">{entry.directory && <ChevronRight className="disclosure-chevron" />}</span>
       <FileIcon entry={entry} expanded={expanded} />
       <span className="checkout-file-name">{entry.name}</span>
       {search && entry.path !== entry.name && <span className="checkout-path">{entry.path.slice(0, -entry.name.length - 1)}</span>}
       <ChangeMark change={options.changes.get(entry.path)} />
     </button>
-    {entry.directory && <Presence open={expanded} variant="fold">
+    {entry.directory && expanded && <div className="explorer-children">
       <TreeBranch directory={entry.path} depth={depth + 1} options={options} />
-    </Presence>}
+    </div>}
   </Fragment>;
 }
 
@@ -69,8 +70,11 @@ function TreeBranch({ directory, depth, options }: { directory: string; depth: n
     return <div className="checkout-note" role="status">{error}</div>;
   }
 
+  if (!result) return <div className="checkout-note explorer-loading" role="status"
+    style={{ paddingInlineStart: 17 + depth * 12 }}>Loading…</div>;
+
   return <>
-    {result?.entries.map((entry) => <TreeRow key={entry.path} entry={entry} depth={depth} options={options} />)}
+    {result.entries.map((entry) => <TreeRow key={entry.path} entry={entry} depth={depth} options={options} />)}
     {missing.map((entry) => entry.directory
       ? <div key={entry.path} className="checkout-note" title={entry.path}>{entry.path} · deleted</div>
       : <TreeRow key={entry.path} entry={entry} depth={depth} options={options} />)}
@@ -93,7 +97,7 @@ export function Explorer({ cwd }: { cwd: string }) {
           setTreeError('');
         }} />
       </label>
-      <button type="button" aria-pressed={showHidden} title="Show hidden files" onClick={() => setHidden(!showHidden)}>Hidden</button>
+      <button type="button" aria-pressed={showHidden} title="Toggle hidden files" onClick={() => setHidden(!showHidden)}>Hidden</button>
       <button type="button" aria-pressed={showIgnored} title="Show Git-ignored files" onClick={() => setIgnored(!showIgnored)}>Ignored</button>
       <button type="button" className="icon-button" title="Refresh files" aria-label="Refresh files" onClick={refresh}><RefreshCw /></button>
     </div>

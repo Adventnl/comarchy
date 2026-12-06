@@ -181,6 +181,7 @@ pub(super) fn on_run_event(app: &AppHandle, event: RunEvent) {
         }
         RunEvent::Exit => {
             app.state::<Running>().quit.store(true, Ordering::Release);
+            app.state::<super::program_output::Programs>().shutdown();
             app.state::<CheckoutWatches>().shutdown();
             app.state::<CodexManager>().shutdown();
             app.state::<PtyManager>().shutdown();

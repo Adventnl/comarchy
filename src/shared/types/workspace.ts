@@ -37,6 +37,8 @@ export interface Session {
   threadId: string | null;
 }
 
+export const COMARCHY_AGENT_ID = 'comarchy-agent';
+
 export interface Preferences {
   codexPath: string;
   structured: boolean;
@@ -75,7 +77,16 @@ export interface LiveState {
 }
 
 export type LaunchMode = 'codex' | 'shell' | 'setup';
-export type Tab = 'Terminal' | 'Explorer' | 'Source Control' | 'Branches';
+export type Tab = 'Terminal' | 'Explorer' | 'Source Control' | 'Branches' | 'Output';
+
+export interface CleanupProgress {
+  id: string;
+  name: string | null;
+  completed: number;
+  total: number;
+  deleting: boolean;
+  error: string | null;
+}
 
 export interface LaunchRequest {
   mode: LaunchMode;
@@ -122,3 +133,11 @@ export type ShutdownStatus =
   | { phase: 'waiting'; active: number }
   | { phase: 'countdown'; seconds: number }
   | { phase: 'failed'; message: string };
+
+export interface RepositoryCleanup {
+  id: string;
+  name: string;
+  path: string;
+  output: string;
+  error: string | null;
+}

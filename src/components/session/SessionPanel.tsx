@@ -1,9 +1,10 @@
 import { useSessionPanel } from '../../hooks/useSessionPanel';
 import { lazy, Suspense, useLayoutEffect, useRef, useState } from 'react';
-import { CircleHelp, Expand, FolderTree, GitBranch, GitFork, GripVertical, Maximize2, Minimize2, Pencil, Play, SquareTerminal, X } from 'lucide-react';
+import { CircleHelp, Expand, FolderTree, GitBranch, GitFork, GripVertical, List, Maximize2, Minimize2, Pencil, Play, SquareTerminal, X } from 'lucide-react';
 import { Branches } from '../checkout/Branches';
 import { Composer } from './Composer';
 import { Explorer } from '../checkout/Explorer';
+import { Output } from './Output';
 import { SourceControl } from '../checkout/SourceControl';
 import { Presence } from '../motion/Presence';
 import type { LaunchMode, LaunchRequest, LiveState, Preferences, Repository, Session, Tab } from '../../shared/types/workspace';
@@ -13,6 +14,7 @@ const tabs = [
   { title: 'Explorer', Icon: FolderTree },
   { title: 'Source Control', Icon: GitBranch },
   { title: 'Branches', Icon: GitFork },
+  { title: 'Output', Icon: List },
 ] as const;
 
 const Terminal = lazy(() => import('./Terminal').then((module) => ({ default: module.Terminal })));
@@ -53,7 +55,8 @@ export function SessionPanel({ session, repo, request, live, preferences, termin
   const { tab, setTab, branch, error, readyKey, status, displayStatus, thread, resumeThread, checkingResume, launchKey, connect, write, resize, report, start, isStopped, hasFailed, processLabel, editor, chooseComposer, send, clipboard } =
     useSessionPanel({ session, request, live, visible, plainFolder: repo.plainFolder, terminalFocus, requestedView, composing, codexPath: preferences.codexPath, onLaunch, onLaunchSettled, onComposer });
 
-  const availableTabs = repo.plainFolder ? tabs.slice(0, 1) : tabs;
+  const availableTabs = repo.plainFolder ? tabs.filter(({ title }) => title === 'Terminal' || title === 'Output') : tabs;
+  const outputIndex = availableTabs.length - 1;
   const index = availableTabs.findIndex(({ title }) => title === tab);
   const [slide, setSlide] = useState<{ index: number; direction?: 'forward' | 'backward' }>({ index });
   if (slide.index !== index) setSlide({ index, direction: index > slide.index ? 'forward' : 'backward' });
@@ -178,7 +181,7 @@ export function SessionPanel({ session, repo, request, live, preferences, termin
         </Presence>
       </div>
       {!repo.plainFolder && <>
-        <div className="session-view" data-direction={slide.direction} id={id + '-view-1'} role="tabpanel" aria-labelledby={id + '-tab-1'} hidden={tab !== 'Explorer'}>
+        <div className="session-view" id={id + '-view-1'} role="tabpanel" aria-labelledby={id + '-tab-1'} hidden={tab !== 'Explorer'}>
           {tab === 'Explorer' && <Explorer key={session.cwd} cwd={session.cwd} />}
         </div>
         <div className="session-view" data-direction={slide.direction} id={id + '-view-2'} role="tabpanel" aria-labelledby={id + '-tab-2'} hidden={tab !== 'Source Control'}>
@@ -189,6 +192,10 @@ export function SessionPanel({ session, repo, request, live, preferences, termin
             agentBusy={request?.mode === 'codex' && !isStopped && ['working', 'needsApproval', 'needsInput'].includes(status)} />
         </div>
       </>}
+      <div className="session-view" data-direction={slide.direction} id={id + '-view-' + outputIndex} role="tabpanel"
+        aria-labelledby={id + '-tab-' + outputIndex} hidden={tab !== 'Output'}>
+        <Output key={session.cwd} id={id} visible={visible && tab === 'Output'} />
+      </div>
     </div>
   </article>;
 }
