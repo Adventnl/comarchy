@@ -1,11 +1,11 @@
 import { usePreferencesForm } from '../../hooks/usePreferencesForm';
 import { useWorktreeForm } from '../../hooks/useWorktreeForm';
-import { useHistory } from '../../hooks/useHistory';
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Clock3, FolderOpen, GitBranch, GitFork, History, Play, Search, X } from 'lucide-react';
-import type { HistoryThread, Preferences, Repository, RepositorySettings, Session, Worktree } from '../../shared/types/workspace';
+import { FolderOpen, GitBranch, X } from 'lucide-react';
+import type { Preferences, Repository, RepositorySettings, Session, Worktree } from '../../shared/types/workspace';
 import { fileName } from '../../shared/utils/files';
+import { PresenceOpen } from '../motion/Presence';
 
 export function Dialog({ title, onClose, children, wide = false, busy = false }: {
   title: string;
@@ -15,17 +15,18 @@ export function Dialog({ title, onClose, children, wide = false, busy = false }:
   busy?: boolean;
 }) {
   const target = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  const open = useContext(PresenceOpen);
+  useLayoutEffect(() => {
     const dialog = target.current;
     const previous = document.activeElement;
     dialog?.showModal();
     return () => {
       dialog?.close();
-      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
     };
   }, []);
-  return <dialog ref={target} className={'dialog' + (wide ? ' dialog-wide' : '')} aria-label={title}
-    onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}>
+  return <dialog ref={target} className={'dialog' + (wide ? ' dialog-wide' : '')} aria-label={title} inert={!open}
+    onCancel={(event) => { event.preventDefault(); if (open && !busy) onClose(); }}>
     <header className="dialog-header"><h2>{title}</h2><button className="icon-button" aria-label="Close dialog" disabled={busy} onClick={onClose}><X /></button></header>
     <div className="dialog-body">{children}</div>
   </dialog>;
@@ -112,38 +113,6 @@ export function RepositoryDialog({ repo, onClose, onSave }: {
       {error && <p className="error-text" role="alert">{error}</p>}
       <footer><button type="button" onClick={onClose}>Cancel</button><button className="primary">Save</button></footer>
     </form>
-  </Dialog>;
-}
-
-export function HistoryDialog({ repo, cwds, onClose, onNew, onOpen }: {
-  repo: Repository; cwds: string[]; onClose: () => void;
-  onNew: () => void; onOpen: (thread: HistoryThread, fork: boolean) => void;
-}) {
-  const { query, changeQuery, page, loading, error, detail, detailError, loadMore, inspect } = useHistory(cwds);
-
-  return <Dialog title={repo.name + ' history'} onClose={onClose} wide>
-    <div className="history-toolbar"><label className="search-box"><Search /><input autoFocus placeholder="Search conversations" value={query}
-      aria-label="Search conversations" onChange={(event) => changeQuery(event.target.value)} /></label>
-      <button className="text-button" onClick={onNew}><Play /> New conversation</button></div>
-    <div className="history-list">
-      {page.data.map((thread) => <div className={'history-row' + (detail?.id === thread.id ? ' current' : '')} key={thread.id}>
-        <button className="history-summary" onClick={() => inspect(thread)} aria-expanded={detail?.id === thread.id}>
-          <History /><span><strong>{thread.name || thread.preview || 'Untitled conversation'}</strong>
-            {thread.preview && thread.preview !== thread.name && <small>{thread.preview}</small>}</span>
-          <time dateTime={new Date(thread.updatedAt * 1000).toISOString()}>{new Date(thread.updatedAt * 1000).toLocaleDateString()}</time>
-        </button>
-        <button className="icon-button" title="Resume conversation" aria-label="Resume conversation" onClick={() => onOpen(thread, false)}><Play /></button>
-        <button className="icon-button" title="Fork conversation" aria-label="Fork conversation" onClick={() => onOpen(thread, true)}><GitFork /></button>
-      </div>)}
-      {loading && <p className="list-note">Loading conversations…</p>}
-      {!loading && !page.data.length && !error && <p className="list-note">No conversations found.</p>}
-      {error && <p className="error-text" role="alert">{error}</p>}
-      {page.nextCursor && <button onClick={loadMore} disabled={loading}>Load more</button>}
-    </div>
-    {detail && <div className="thread-detail"><div className="detail-path"><FolderOpen />{detail.cwd}<Clock3 />{new Date(detail.updatedAt * 1000).toLocaleString()}</div>
-      <p>{detail.preview}</p>{detailError && <p className="error-text">{detailError}</p>}
-      <footer><button onClick={() => onOpen(detail, true)}><GitFork /> Fork</button><button className="primary" onClick={() => onOpen(detail, false)}><Play /> Resume</button></footer>
-    </div>}
   </Dialog>;
 }
 

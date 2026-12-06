@@ -1,10 +1,11 @@
 import { useSessionPanel } from '../../hooks/useSessionPanel';
-import { lazy, Suspense, useRef, useState } from 'react';
+import { lazy, Suspense, useLayoutEffect, useRef, useState } from 'react';
 import { CircleHelp, Expand, FolderTree, GitBranch, GitFork, GripVertical, Maximize2, Minimize2, Pencil, Play, SquareTerminal, X } from 'lucide-react';
 import { Branches } from '../checkout/Branches';
 import { Composer } from './Composer';
 import { Explorer } from '../checkout/Explorer';
 import { SourceControl } from '../checkout/SourceControl';
+import { Presence } from '../motion/Presence';
 import type { LaunchMode, LaunchRequest, LiveState, Preferences, Repository, Session } from '../../shared/types/workspace';
 
 const tabs = [
@@ -20,13 +21,12 @@ export function StatusDot({ state }: { state: LiveState['status'] }) {
   return <span className={'status-dot status-' + state} aria-hidden="true" />;
 }
 
-export function SessionPanel({ session, repo, request, live, preferences, active, terminalFocus, visible, maximized, composer, onFocus, onMaximize, onMoveEarlier, onMoveLater, onClose, onLaunch, onLaunchSettled, onComposer, onSwitchBranch }: {
+export function SessionPanel({ session, repo, request, live, preferences, terminalFocus, visible, maximized, composer, onFocus, onMaximize, onMoveEarlier, onMoveLater, onClose, onLaunch, onLaunchSettled, onComposer, onSwitchBranch }: {
   session: Session;
   repo: Repository;
   request: LaunchRequest | undefined;
   live: LiveState | undefined;
   preferences: Preferences;
-  active: boolean;
   terminalFocus?: number;
   visible: boolean;
   maximized: boolean;
@@ -46,12 +46,35 @@ export function SessionPanel({ session, repo, request, live, preferences, active
   const composing = composer;
   const id = session.id;
   const tabButtons = useRef<Array<HTMLButtonElement | null>>([]);
-  const { tab, setTab, branch, error, readyKey, status, thread, resumeThread, checkingResume, launchKey, connect, write, resize, report, start, isStopped, hasFailed, processLabel, editor, chooseComposer, send, clipboard } =
+  const tabIndicator = useRef<HTMLSpanElement>(null);
+  const composerTransition = useRef<HTMLDivElement>(null);
+  const { tab, setTab, branch, error, readyKey, status, displayStatus, thread, resumeThread, checkingResume, launchKey, connect, write, resize, report, start, isStopped, hasFailed, processLabel, editor, chooseComposer, send, clipboard } =
     useSessionPanel({ session, request, live, visible, plainFolder: repo.plainFolder, terminalFocus, composing, codexPath: preferences.codexPath, onLaunch, onLaunchSettled, onComposer });
 
   const availableTabs = repo.plainFolder ? tabs.slice(0, 1) : tabs;
+  const index = availableTabs.findIndex(({ title }) => title === tab);
+  const [slide, setSlide] = useState<{ index: number; direction?: 'forward' | 'backward' }>({ index });
+  if (slide.index !== index) setSlide({ index, direction: index > slide.index ? 'forward' : 'backward' });
 
-  return <article className={'session-panel' + (active ? ' active' : '')} aria-label={session.name} onPointerDown={onFocus} onFocusCapture={onFocus}>
+  useLayoutEffect(() => {
+    const button = tabButtons.current[index];
+    const indicator = tabIndicator.current;
+    if (!button || !indicator) return;
+    const measure = () => {
+      if (!button.offsetWidth) return;
+      indicator.style.setProperty('--tab-left', button.offsetLeft + 'px');
+      indicator.style.setProperty('--tab-width', String(button.offsetWidth));
+    };
+    measure();
+    const watcher = new ResizeObserver(() => {
+      measure();
+      if (button.offsetWidth) indicator.dataset.ready = 'true';
+    });
+    for (const candidate of tabButtons.current) if (candidate) watcher.observe(candidate);
+    return () => watcher.disconnect();
+  }, [index, repo.plainFolder]);
+
+  return <article className="session-panel" aria-label={session.name} onPointerDown={onFocus} onFocusCapture={onFocus}>
     <header className="session-header">
       <div className="session-title">
         <div className="session-reorder" onBlur={(event) => {
@@ -71,7 +94,7 @@ export function SessionPanel({ session, repo, request, live, preferences, active
               event.dataTransfer.effectAllowed = 'move';
               event.dataTransfer.setData('application/x-comarchy-session', id);
             }}><GripVertical /></button>
-          {moveMenu && <div className="session-reorder-options" role="group" aria-label="Reorder session">
+          <Presence open={moveMenu} variant="popover" className="session-reorder-options" role="group" aria-label="Reorder session">
             <button type="button" disabled={!onMoveEarlier} onClick={() => {
               onMoveEarlier?.();
               moveButton.current?.focus();
@@ -82,14 +105,14 @@ export function SessionPanel({ session, repo, request, live, preferences, active
               moveButton.current?.focus();
               setMoveMenu(false);
             }}>Move later</button>
-          </div>}
+          </Presence>
         </div>
-        <StatusDot state={status} />
+        <StatusDot state={displayStatus} />
         <strong title={session.name}>{session.name}</strong>
         <span className="checkout-name" title={session.cwd}>{repo.name}</span>
       </div>
       <div className="session-actions">
-        <span className={'state-label label-' + status} title={live?.message || processLabel}>{processLabel}</span>
+        <span className={'state-label label-' + displayStatus} title={live?.message || processLabel}>{processLabel}</span>
         <button className="icon-button" title={maximized ? 'Restore grid' : 'Maximize session'}
           aria-label={maximized ? 'Restore grid' : 'Maximize session'} onClick={onMaximize}>{maximized ? <Minimize2 /> : <Maximize2 />}</button>
         <button className="icon-button" title="Close session" aria-label="Close session" onClick={onClose}><X /></button>
@@ -109,20 +132,23 @@ export function SessionPanel({ session, repo, request, live, preferences, active
             tabButtons.current[next]?.focus();
           }}
           onClick={() => setTab(title)}><Icon /> <span>{title}</span></button>)}
+        <span ref={tabIndicator} className="session-tab-indicator" aria-hidden="true" />
       </div>
       {branch && <span className="branch" title={branch}><GitBranch /> <span>{branch}</span></span>}
     </div>
     <div className="session-body">
-      <div className="session-view" id={id + '-view-0'} role="tabpanel" aria-labelledby={id + '-tab-0'} hidden={tab !== 'Terminal'}>
+      <div className="session-view" data-direction={slide.direction} id={id + '-view-0'} role="tabpanel" aria-labelledby={id + '-tab-0'} hidden={tab !== 'Terminal'}>
         {request && <div className="terminal-area">
           <Suspense fallback={null}>
             <Terminal key={launchKey} connect={connect} write={write} resize={resize} clipboard={clipboard}
-              visible={visible && tab === 'Terminal'} focusRequest={!composing ? terminalFocus : undefined}
+              visible={visible && tab === 'Terminal'} focusRequest={!composing ? terminalFocus : undefined} resizeTransition={composerTransition}
               optionIsMeta={preferences.optionIsMeta} multilineKey={request.mode === 'codex' ? preferences.multilineKey : 'native'} onError={report} />
           </Suspense>
         </div>}
         {(isStopped || hasFailed) && <div className={'launch-strip' + (!request ? ' launch-empty' : '')}>
-          {hasFailed && <span className="error-text">{error || live?.message || 'Codex encountered an error.'}</span>}
+          {hasFailed
+            ? <span className="error-text" role="status">{error || live?.message || 'The process failed.'}</span>
+            : isStopped && live?.message && <span role="status">{live.message}</span>}
           {(isStopped || !!error) && <>
             <button className="primary" disabled={checkingResume} onClick={() => start('codex', resumeThread)}><Play /> {checkingResume ? 'Checking history…' : resumeThread ? 'Resume Codex' : 'Start Codex'}</button>
             {resumeThread && <button onClick={() => start('codex', null)}>New conversation</button>}
@@ -138,17 +164,19 @@ export function SessionPanel({ session, repo, request, live, preferences, active
               <button onClick={editor} title="Open the Codex prompt editor (Ctrl+G)" disabled={readyKey !== launchKey}><Expand /> Prompt editor</button>
             </div>
         )}
-        {composing && <Composer sessionName={session.name} threadId={thread} canCompose={!!live?.canCompose} visible={visible && tab === 'Terminal'}
-          send={send} onClose={onComposer} />}
+        <Presence open={composing} variant="fold" className="composer-presence" elementRef={composerTransition}>
+          <Composer sessionName={session.name} threadId={thread} canCompose={!!live?.canCompose} visible={composing && visible && tab === 'Terminal'}
+            send={send} onClose={onComposer} />
+        </Presence>
       </div>
       {!repo.plainFolder && <>
-        <div className="session-view" id={id + '-view-1'} role="tabpanel" aria-labelledby={id + '-tab-1'} hidden={tab !== 'Explorer'}>
+        <div className="session-view" data-direction={slide.direction} id={id + '-view-1'} role="tabpanel" aria-labelledby={id + '-tab-1'} hidden={tab !== 'Explorer'}>
           {tab === 'Explorer' && <Explorer key={session.cwd} cwd={session.cwd} />}
         </div>
-        <div className="session-view" id={id + '-view-2'} role="tabpanel" aria-labelledby={id + '-tab-2'} hidden={tab !== 'Source Control'}>
+        <div className="session-view" data-direction={slide.direction} id={id + '-view-2'} role="tabpanel" aria-labelledby={id + '-tab-2'} hidden={tab !== 'Source Control'}>
           {tab === 'Source Control' && <SourceControl key={session.cwd} cwd={session.cwd} />}
         </div>
-        <div className="session-view" id={id + '-view-3'} role="tabpanel" aria-labelledby={id + '-tab-3'} hidden={tab !== 'Branches'}>
+        <div className="session-view" data-direction={slide.direction} id={id + '-view-3'} role="tabpanel" aria-labelledby={id + '-tab-3'} hidden={tab !== 'Branches'}>
           <Branches key={session.cwd} session={session} onSwitch={onSwitchBranch} visible={tab === 'Branches' && visible}
             agentBusy={request?.mode === 'codex' && !isStopped && ['working', 'needsApproval', 'needsInput'].includes(status)} />
         </div>

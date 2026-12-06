@@ -25,6 +25,10 @@ export const checkoutConnector = {
     invoke<TreeReply>('checkout_search', { cwd, query, showHidden, showIgnored }),
   preview: (cwd: string, path: string) =>
     invoke<TextReply>('checkout_preview', { cwd, path }),
+  previewMedia: async (cwd: string, path: string) => {
+    const data = await invoke<ArrayBuffer | number[]>('checkout_preview_media', { cwd, path });
+    return Array.isArray(data) ? Uint8Array.from(data).buffer : data;
+  },
   reveal: (cwd: string, path: string) =>
     invoke<void>('checkout_reveal', { cwd, path }),
   git: (cwd: string, action: GitAction) =>

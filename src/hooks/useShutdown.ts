@@ -40,10 +40,6 @@ export function useShutdown(available: boolean, onError: (message: string) => vo
     const enabled = status.phase === 'off' || status.phase === 'failed';
     setPending(true);
     try {
-      if (enabled && !await desktopConnector.confirm(
-        'Your Mac will shut down after 30 seconds with no active terminal work. Codex will be asked to continue without your input.',
-        { title: 'Shut down when idle', kind: 'warning', okLabel: 'Enable shutdown', cancelLabel: 'Cancel' },
-      )) return;
       if (status.phase === 'failed') onError('');
       await desktopConnector.setShutdownWhenIdle(enabled);
     } catch (error) {

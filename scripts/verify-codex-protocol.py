@@ -359,9 +359,21 @@ async def run(base, port):
               "Composer text or active-turn follow-up changed before reaching the model")
         check(any(B.rstrip() in texts and A not in texts for texts in messages),
               "Bracketed multiline paste changed before reaching the model")
-        history = await rpc(observer, "thread/list", {"cwd": [str(a), str(b)], "limit": 20})
-        check({thread["id"] for thread in history["data"]} == {a_id, b_id},
-              "History did not contain the two saved conversations")
+        history_filter = {
+            "cwd": [str(a), str(b), *(str(base / f"repo-{i}") for i in range(48))],
+            "sortKey": "updated_at",
+            "limit": 1,
+            "currentAccountOnly": True,
+        }
+        first = await rpc(observer, "thread/list", history_filter)
+        check(len(first["data"]) == 1 and first["nextCursor"], "History did not return a cursor")
+        second = await rpc(observer, "thread/list", {**history_filter, "cursor": first["nextCursor"]})
+        check(len(second["data"]) == 1, "History did not return the second page")
+        check({thread["id"] for page in (first, second) for thread in page["data"]} == {a_id, b_id},
+              "History pages did not contain both saved conversations")
+        filtered = await rpc(observer, "thread/list", {**history_filter, "cwd": [str(b)]})
+        check([thread["id"] for thread in filtered["data"]] == [b_id],
+              "Repository history returned a conversation from another directory")
         for thread_id in (a_id, b_id):
             saved = await rpc(observer, "thread/read", {"threadId": thread_id})
             check(saved["thread"]["id"] == thread_id and pathlib.Path(saved["thread"]["path"]).is_file(),

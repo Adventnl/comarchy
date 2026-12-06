@@ -26,6 +26,7 @@ export function useSessionPanel({ session, request, live, visible, plainFolder, 
   const [branch, setBranch] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [readyKey, setReady] = useState<string>();
+  const [foregroundKey, setForegroundKey] = useState<string>();
   const status = live?.status ?? 'idle';
   const thread = live?.threadId ?? null;
   const id = session.id;
@@ -88,16 +89,42 @@ export function useSessionPanel({ session, request, live, visible, plainFolder, 
   }, [id, candidate, resumeKey]);
   const checkingResume = !!resumeKey && resume?.key !== resumeKey;
   const resumeThread = resumeKey && resume?.key === resumeKey && resume.available ? candidate : null;
-  const processLabel = !isStopped && status === 'idle' && request?.mode !== 'codex'
-    ? request?.mode === 'setup' ? 'Setup' : 'Shell'
-    : statusLabel[status];
+  const shellKey = visible && !isStopped && !hasFailed && launchMode === 'shell' && readyKey === launchKey ? launchKey : undefined;
+  useEffect(() => {
+    if (!shellKey) return;
+    let disposed = false;
+    let timer: number;
+    const poll = async () => {
+      const running = await terminalConnector.foreground(shellKey).catch(() => false);
+      if (disposed) return;
+      setForegroundKey(running ? shellKey : undefined);
+      timer = window.setTimeout(poll, 1000);
+    };
+    void poll();
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+      setForegroundKey(undefined);
+    };
+  }, [shellKey]);
+
+  const foregroundRunning = !!shellKey && foregroundKey === shellKey;
+  const setupRunning = !isStopped && !hasFailed && launchMode === 'setup' && readyKey === launchKey;
+  const displayStatus = foregroundRunning || setupRunning ? 'working' : status;
+  let processLabel = statusLabel[status];
+  if (isStopped && live?.running === false && status === 'idle') {
+    processLabel = 'Exited';
+  } else if (!isStopped && status === 'idle') {
+    if (launchMode === 'setup') processLabel = setupRunning ? 'Setup running' : 'Starting setup…';
+    if (launchMode === 'shell') processLabel = foregroundRunning ? 'Command running' : 'Shell';
+  }
   const editor = () => {
     if (tab !== 'Terminal') setTab('Terminal');
     if (readyKey === launchKey && request?.mode === 'codex') void write('\x07').catch(report);
   };
   const chooseComposer = () => { setTab('Terminal'); onComposer(); };
 
-  return { tab, setTab, branch, error, readyKey, status, thread, resumeThread, checkingResume, launchKey, connect, write, resize, report, start, isStopped, hasFailed, processLabel, editor, chooseComposer,
+  return { tab, setTab, branch, error, readyKey, status, displayStatus, thread, resumeThread, checkingResume, launchKey, connect, write, resize, report, start, isStopped, hasFailed, processLabel, editor, chooseComposer,
     send: (text: string, threadId: string) => codexConnector.send(id, text, threadId),
     clipboard: { read: desktopConnector.readClipboard, write: desktopConnector.writeClipboard },
   };

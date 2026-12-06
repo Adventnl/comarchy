@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
+import type { RefObject } from 'react';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal as Xterm } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
@@ -14,6 +15,7 @@ interface TerminalProps {
   onError?(error: string): void;
   visible: boolean;
   focusRequest?: number;
+  resizeTransition?: RefObject<HTMLDivElement | null>;
   optionIsMeta?: boolean;
   multilineKey?: Preferences['multilineKey'];
 }
@@ -60,6 +62,7 @@ export function Terminal(props: TerminalProps) {
     let writes = Promise.resolve();
     let resizes = Promise.resolve();
     let pasteData: string | undefined;
+    let resizeBarrier: Animation | undefined;
 
     const report = (error: unknown) => {
       if (!disposed) current.current.onError?.(
@@ -69,6 +72,19 @@ export function Terminal(props: TerminalProps) {
 
     const fitVisible = () => {
       if (!current.current.visible || !element.clientWidth || !element.clientHeight) return;
+      const transition = current.current.resizeTransition?.current?.getAnimations().find((animation) => animation.playState === 'running');
+      if (transition) {
+        if (transition !== resizeBarrier) {
+          resizeBarrier = transition;
+          const settleResize = () => {
+            if (resizeBarrier !== transition) return;
+            resizeBarrier = undefined;
+            if (!disposed) queueFit();
+          };
+          void transition.finished.then(settleResize, settleResize);
+        }
+        return;
+      }
       fit.fit();
       const { rows, cols } = xterm;
       if (connected && (rows !== lastRows || cols !== lastCols)) {

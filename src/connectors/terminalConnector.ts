@@ -6,6 +6,8 @@ export const terminalConnector = {
     invoke<boolean>('stop_terminal', { id, protectPrompt }),
   start: (id: string, token: string, mode: LaunchMode, threadId: string | null, fork: boolean, rows: number, cols: number, receive: (data: ArrayBuffer) => void) =>
     invoke<void>('start_terminal', { id, token, mode, threadId, fork, rows, cols, onData: new Channel<ArrayBuffer>(receive) }),
+  foreground: (token: string) =>
+    invoke<boolean>('terminal_foreground', { token }),
   write: (token: string, data: string) =>
     invoke<void>('write_terminal', { token, data }),
   resize: (token: string, rows: number, cols: number) =>

@@ -170,6 +170,22 @@ impl PtyManager {
         Ok(())
     }
 
+    pub fn foreground_command(&self, id: &str) -> bool {
+        #[cfg(unix)]
+        {
+            let Some(session) = self.session(id).ok() else {
+                return false;
+            };
+            let foreground = session.master.lock().unwrap().process_group_leader();
+            foreground.is_some_and(|group| group > 1 && Some(group as u32) != session.pid)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = id;
+            false
+        }
+    }
+
     #[cfg(target_os = "macos")]
     pub fn shell_idle(&self, id: &str, processes: &[(libc::pid_t, libc::pid_t)]) -> Option<bool> {
         let session = self.session(id).ok()?;

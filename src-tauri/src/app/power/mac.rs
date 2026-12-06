@@ -13,7 +13,7 @@ use std::{
 };
 use tauri::{AppHandle, Manager};
 
-const COUNTDOWN: Duration = Duration::from_secs(30);
+const COUNTDOWN: Duration = Duration::from_secs(120);
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
 
 pub(super) fn monitor(app: AppHandle, generation: u64) {
@@ -302,12 +302,13 @@ mod tests {
 
         assert!(update(0, 0, [Busy, Idle, Busy, Idle, Idle, Idle]) == Waiting { active: 2 });
         assert!(update(40, 1, [Idle, Idle, Unverified, Idle, Idle, Idle]) == Blocked);
-        assert!(update(80, 2, [Idle, Idle, Idle, Idle, Idle, Idle]) == Countdown { seconds: 30 });
-        assert!(update(109, 2, [Idle, Idle, Idle, Idle, Idle, Idle]) == Countdown { seconds: 1 });
-        assert!(update(110, 3, [Idle, Idle, Idle, Idle, Idle, Idle]) == Countdown { seconds: 30 });
-        assert!(update(120, 4, [Idle, Idle, Busy, Idle, Idle, Idle]) == Waiting { active: 1 });
-        assert!(update(121, 5, [Idle, Idle, Idle, Idle, Idle, Idle]) == Countdown { seconds: 30 });
-        assert!(update(151, 5, [Idle, Idle, Idle, Idle, Idle, Idle]) == Requested);
+        assert!(update(80, 2, [Idle, Idle, Idle, Idle, Idle, Idle]) == Countdown { seconds: 120 });
+        assert!(update(199, 2, [Idle, Idle, Idle, Idle, Idle, Idle]) == Countdown { seconds: 1 });
+        assert!(update(200, 3, [Idle, Idle, Idle, Idle, Idle, Idle]) == Countdown { seconds: 120 });
+        assert!(update(210, 4, [Idle, Idle, Busy, Idle, Idle, Idle]) == Waiting { active: 1 });
+        assert!(update(211, 5, [Idle, Idle, Idle, Idle, Idle, Idle]) == Countdown { seconds: 120 });
+        assert!(update(330, 5, [Idle, Idle, Idle, Idle, Idle, Idle]) == Countdown { seconds: 1 });
+        assert!(update(331, 5, [Idle, Idle, Idle, Idle, Idle, Idle]) == Requested);
     }
 
     #[test]

@@ -31,6 +31,11 @@ pub(super) async fn resize_terminal(
 }
 
 #[tauri::command]
+pub(super) async fn terminal_foreground(app: AppHandle, token: String) -> Result<bool, String> {
+    background(move || Ok(app.state::<PtyManager>().foreground_command(&token))).await
+}
+
+#[tauri::command]
 pub(super) async fn stop_terminal(
     app: AppHandle,
     id: String,

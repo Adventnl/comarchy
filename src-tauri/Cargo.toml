@@ -21,6 +21,8 @@ portable-pty = "0.9"
 tempfile = "3"
 notify = "8"
 uuid = { version = "1", features = ["v4"] }
+zip = { version = "8", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+roxmltree = "0.21"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

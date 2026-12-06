@@ -12,7 +12,8 @@ const isMac = /Mac/.test(navigator.platform);
 
 type Overlay =
   | { type: 'workspace' | 'settings' }
-  | { type: 'repo' | 'history' | 'worktree' | 'new'; repoId: string }
+  | { type: 'history'; repoId?: string }
+  | { type: 'repo' | 'worktree' | 'new'; repoId: string }
   | { type: 'move'; repoId: string; sessionId: string };
 
 export function groupSessions(sessions: Session[]) {
@@ -144,7 +145,7 @@ export function useWorkspace() {
 
   function openOverlay(type: 'new' | 'repo' | 'history' | 'worktree', repo: Repository) {
     setRepoMenu(null);
-    if (!repo.plainFolder && (type === 'history' || type === 'new')) void refreshTrees(repo);
+    if (!repo.plainFolder && type === 'new') void refreshTrees(repo);
     setOverlay({ type, repoId: repo.id });
   }
 

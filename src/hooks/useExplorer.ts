@@ -1,7 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { checkoutConnector } from '../connectors/checkoutConnector';
 import type { Change, TextReply, TreeReply } from '../shared/types/checkout';
+import { previewMediaType } from '../shared/utils/files';
 import { useCheckout } from './useCheckout';
+
+type Preview = { path: string } & (
+  | { kind: 'text'; data: TextReply }
+  | { kind: 'media'; data: ArrayBuffer; mediaType: string }
+  | { kind: 'error'; message: string }
+);
 
 export function useExplorer(cwd: string) {
   const { snapshot, error, refresh, revision } = useCheckout(cwd);
@@ -9,7 +16,7 @@ export function useExplorer(cwd: string) {
   const [showIgnored, setIgnored] = useState(false);
   const [folders, setFolders] = useState(new Set<string>());
   const [selected, setSelected] = useState<string | null>(null);
-  const [preview, setPreview] = useState<(TextReply & { path: string })>();
+  const [preview, setPreview] = useState<Preview>();
   const [query, setQuery] = useState('');
   const [searchResult, setSearchResult] = useState<TreeReply>();
   const [treeError, setTreeError] = useState('');
@@ -38,22 +45,31 @@ export function useExplorer(cwd: string) {
   useEffect(() => {
     if (!selected) return;
     let current = true;
-    void checkoutConnector.preview(cwd, selected).then((data) => {
-      if (current) { setPreview({ ...data, path: selected }); setPreviewError(''); }
-    }).catch((reason) => { if (current) { setPreview(undefined); setPreviewError(String(reason)); } });
+    const mediaType = previewMediaType(selected);
+    const read = async (): Promise<Preview> => mediaType
+      ? { path: selected, kind: 'media', mediaType, data: await checkoutConnector.previewMedia(cwd, selected) }
+      : { path: selected, kind: 'text', data: await checkoutConnector.preview(cwd, selected) };
+    void read().then((data) => {
+      if (current) setPreview(data);
+    }).catch((reason) => {
+      if (current) setPreview({ path: selected, kind: 'error', message: String(reason) });
+    });
     return () => { current = false; };
   }, [cwd, selected, revision]);
 
   const options = {
     cwd, showHidden, showIgnored, revision, selected, folders, changes,
-    open: (path: string) => { setSelected(path); setPreviewError(''); },
+    open: (path: string) => {
+      if (path !== selected) setPreview(undefined);
+      setSelected(path);
+      setPreviewError('');
+    },
     toggle: (path: string) => setFolders((previous) => {
       const next = new Set(previous);
       if (!next.delete(path)) next.add(path);
       return next;
     }),
   };
-
 
   async function reveal(path: string) {
     try {
