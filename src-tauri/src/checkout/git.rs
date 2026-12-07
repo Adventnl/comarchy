@@ -5,7 +5,7 @@ use crate::platform::{
 };
 use std::{
     fs,
-    io::{self, Write},
+    io::{self, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{ExitStatus, Stdio},
     thread,
@@ -57,12 +57,15 @@ pub(super) fn git(
         input,
         limit,
         args.first() != Some(&"check-ignore"),
+        None,
     )
 }
 
 pub(super) fn clean_git(cwd: &Path, args: &[&str], read_only: bool) -> Result<GitOutput, String> {
-    run_git(cwd, args, read_only, None, MAX_GIT_OUTPUT, false)
+    run_git(cwd, args, read_only, None, MAX_GIT_OUTPUT, false, None)
 }
+
+type GitProgress = Box<dyn FnMut(String) + Send>;
 
 fn run_git(
     cwd: &Path,
@@ -71,6 +74,7 @@ fn run_git(
     input: Option<&[u8]>,
     limit: usize,
     literal: bool,
+    progress: Option<GitProgress>,
 ) -> Result<GitOutput, String> {
     let mut command = system_tool("git");
     command.current_dir(cwd).arg("--no-pager");
@@ -105,7 +109,11 @@ fn run_git(
     }
     let (mut child, stdout, stderr) = spawn_piped(&mut command, "Git")?;
     let stdout = thread::spawn(move || capture(stdout, limit));
-    let stderr = thread::spawn(move || capture(stderr, 16 * 1024));
+    let stderr = thread::spawn(move || match progress {
+        Some(progress) => read_git_progress(stderr, progress),
+        None => capture(stderr, 16 * 1024)
+            .map(|(bytes, _)| String::from_utf8_lossy(&bytes).trim().to_owned()),
+    });
     if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
         if let Err(err) = stdin.write_all(input) {
             if err.kind() != io::ErrorKind::BrokenPipe {
@@ -118,7 +126,7 @@ fn run_git(
         .join()
         .map_err(|_| "Could not read Git output.")?
         .map_err(|err| err.to_string())?;
-    let (stderr, _) = stderr
+    let error = stderr
         .join()
         .map_err(|_| "Could not read Git diagnostics.")?
         .map_err(|err| err.to_string())?;
@@ -126,8 +134,32 @@ fn run_git(
         bytes,
         truncated,
         status,
-        error: String::from_utf8_lossy(&stderr).trim().to_owned(),
+        error,
     })
+}
+
+fn read_git_progress(reader: impl Read, mut progress: GitProgress) -> io::Result<String> {
+    let mut latest = String::new();
+    let mut line = Vec::new();
+    for byte in BufReader::new(reader)
+        .bytes()
+        .chain(std::iter::once(Ok(b'\n')))
+    {
+        match byte? {
+            b'\r' | b'\n' if !line.is_empty() => {
+                let text = String::from_utf8_lossy(&line);
+                if !text.trim().is_empty() {
+                    latest = text.trim().to_owned();
+                    progress(latest.clone());
+                }
+                line.clear();
+            }
+            b'\r' | b'\n' => (),
+            byte if line.len() < 4096 => line.push(byte),
+            _ => (),
+        }
+    }
+    Ok(latest)
 }
 
 pub(super) fn read_git(cwd: &Path, args: &[&str]) -> Result<GitOutput, String> {
@@ -219,7 +251,12 @@ fn github_repository_name(url: &str) -> Result<&str, String> {
     Err("Enter a GitHub HTTPS or SSH clone URL.".into())
 }
 
-fn clone_repository(parent: &Path, url: &str, name: &str) -> Result<WorkspaceFolder, String> {
+fn clone_repository(
+    parent: &Path,
+    url: &str,
+    name: &str,
+    progress: Option<GitProgress>,
+) -> Result<WorkspaceFolder, String> {
     let parent = parent.canonicalize().map_err(|error| error.to_string())?;
     let path = parent.join(name);
     fs::create_dir(&path).map_err(|error| match error.kind() {
@@ -228,12 +265,28 @@ fn clone_repository(parent: &Path, url: &str, name: &str) -> Result<WorkspaceFol
         }
         _ => format!("Could not create the destination folder. {error}"),
     })?;
-    let result = git(
+    let result = run_git(
         &parent,
-        &["clone", "--", url, name],
+        &[
+            "-c",
+            "http.lowSpeedLimit=1",
+            "-c",
+            "http.lowSpeedTime=30",
+            "clone",
+            if progress.is_some() {
+                "--progress"
+            } else {
+                "--no-progress"
+            },
+            "--",
+            url,
+            name,
+        ],
         false,
         None,
-        MAX_GIT_OUTPUT,
+        0,
+        true,
+        progress,
     )
     .and_then(|output| output.checked(&[0]));
     if let Err(error) = result {
@@ -247,11 +300,30 @@ fn clone_repository(parent: &Path, url: &str, name: &str) -> Result<WorkspaceFol
 }
 
 #[tauri::command]
-pub async fn workspace_clone(url: String, parent: String) -> Result<WorkspaceFolder, String> {
+pub async fn workspace_clone(
+    url: String,
+    parent: String,
+    on_progress: tauri::ipc::Channel<String>,
+) -> Result<WorkspaceFolder, String> {
+    clone_workspace_repository(
+        url,
+        parent,
+        Some(Box::new(move |line| {
+            let _ = on_progress.send(line);
+        })),
+    )
+    .await
+}
+
+pub(crate) async fn clone_workspace_repository(
+    url: String,
+    parent: String,
+    progress: Option<GitProgress>,
+) -> Result<WorkspaceFolder, String> {
     background(move || {
         let url = url.trim().trim_end_matches('/');
         let name = github_repository_name(url)?;
-        clone_repository(Path::new(&parent), url, name)
+        clone_repository(Path::new(&parent), url, name, progress)
     })
     .await
 }
@@ -330,16 +402,46 @@ mod clone_tests {
         let parent = temp.path().join("chosen");
         fs::create_dir(&parent).unwrap();
         let url = source.to_str().unwrap();
-        let folder = clone_repository(&parent, url, "repo").unwrap();
+        let (progress, output) = std::sync::mpsc::channel();
+        let folder = clone_repository(
+            &parent,
+            url,
+            "repo",
+            Some(Box::new(move |line| {
+                progress.send(line).unwrap();
+            })),
+        )
+        .unwrap();
+        assert!(output.try_iter().any(|line| line.contains("repo")));
         assert_eq!(folder.path, parent.canonicalize().unwrap().join("repo"));
         assert_eq!(root_for(&folder.path).unwrap(), folder.path);
         assert!(!folder.plain_folder);
         let marker = folder.path.join("keep");
         fs::write(&marker, "keep").unwrap();
-        assert!(clone_repository(&parent, url, "repo").is_err());
+        assert!(clone_repository(&parent, url, "repo", None).is_err());
         assert_eq!(fs::read_to_string(marker).unwrap(), "keep");
-        assert!(clone_repository(&parent, "./missing", "retry").is_err());
+        assert!(clone_repository(&parent, "./missing", "retry", None).is_err());
         assert!(!parent.join("retry").exists());
-        assert!(clone_repository(&parent, url, "retry").is_ok());
+        assert!(clone_repository(&parent, url, "retry", None).is_ok());
+    }
+
+    #[test]
+    fn clone_progress_reads_carriage_returns_and_preserves_the_final_diagnostic() {
+        let (progress, output) = std::sync::mpsc::channel();
+        let stderr = b"Receiving objects: 25%\rReceiving objects: 100%\r\nfatal: connection closed";
+        let last = read_git_progress(
+            &stderr[..],
+            Box::new(move |line| progress.send(line).unwrap()),
+        )
+        .unwrap();
+        assert_eq!(
+            output.into_iter().collect::<Vec<_>>(),
+            [
+                "Receiving objects: 25%",
+                "Receiving objects: 100%",
+                "fatal: connection closed",
+            ]
+        );
+        assert_eq!(last, "fatal: connection closed");
     }
 }

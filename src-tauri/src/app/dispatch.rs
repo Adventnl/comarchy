@@ -172,7 +172,7 @@ async fn dispatch_runtime(app: &AppHandle, command: &str, p: &Params) -> Result<
                 let title = match view.as_str() {
                     "terminal" => "Terminal",
                     "output" => "Output",
-                    "explorer" if !repo.plain_folder => "Explorer",
+                    "explorer" => "Explorer",
                     "source-control" if !repo.plain_folder => "Source Control",
                     "branches" if !repo.plain_folder => "Branches",
                     _ => return Err("That view is unavailable for this session.".into()),
@@ -212,6 +212,34 @@ async fn dispatch_runtime(app: &AppHandle, command: &str, p: &Params) -> Result<
             )
             .map_err(|err| err.to_string())?;
             value(())
+        }
+        "android start" => {
+            let cwd = Path::new(&p.path("cwd")?)
+                .canonicalize()
+                .map_err(|error| error.to_string())?;
+            let config = automation::config(app);
+            let session = config
+                .sessions
+                .iter()
+                .filter(|session| cwd.starts_with(&session.cwd))
+                .max_by_key(|session| {
+                    (
+                        session.cwd.components().count(),
+                        session.workspace_id == config.active_workspace,
+                    )
+                })
+                .ok_or("Open this checkout in a Comarchy session first.")?;
+            super::android_preview::start_from_cli(
+                app.clone(),
+                session.id.clone(),
+                cwd,
+                p.parse()?,
+            )
+            .await?;
+            let selection = Params(json!({"id": session.id}));
+            Box::pin(dispatch_runtime(app, "session select", &selection)).await?;
+            Box::pin(dispatch_runtime(app, "app show", &Params(json!({})))).await?;
+            value(json!({"session": session.id}))
         }
         "terminal list" => value(automation::workspace_terminals(app.clone())),
         "terminal start" => value(automation::start(app.clone(), id()?, p.parse()?).await?),

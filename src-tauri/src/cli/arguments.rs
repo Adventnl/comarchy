@@ -60,7 +60,7 @@ pub(super) fn parse(mut args: Vec<String>) -> Result<Action, String> {
             return Err("Unknown command. Run comarchy help.".into());
         }
         return Ok(Action::Print(format!(
-            "Usage: comarchy <command> [arguments]\n\n{}\n\nOutput is JSON. Use --raw for bytes or call COMMAND --json OBJECT for structured input.",
+            "Usage: comarchy <command> [arguments]\n\n{}\n\nMost commands emit JSON. Use --raw for bytes or call COMMAND --json OBJECT for structured input.",
             lines.join("\n")
         )));
     }

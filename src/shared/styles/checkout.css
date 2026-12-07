@@ -480,3 +480,35 @@ button.checkout-file:not(:disabled):not([aria-disabled='true']):active { transfo
 @media (prefers-reduced-motion: reduce) {
   .explorer-children { animation: none; }
 }
+
+.explorer-actions .explorer-location {
+  display: flex;
+  flex: 1;
+  gap: 5px;
+  justify-content: flex-start;
+  min-inline-size: 0;
+}
+
+.explorer-location span { overflow: hidden; text-overflow: ellipsis; }
+.explorer-location:disabled { opacity: 1; border-color: transparent; color: var(--muted); }
+
+.checkout-file[data-local-change] :is(.checkout-file-name, .checkout-type-icon),
+.checkout-file[data-hidden-file][data-local-change] .checkout-file-name,
+.explorer-location[data-local-change],
+.explorer-deleted,
+.explorer-unpushed { color: var(--amber); }
+
+.explorer-unsaved {
+  flex: 0 0 5px;
+  block-size: 5px;
+  border-radius: 50%;
+  background: var(--text);
+}
+
+.explorer-local-dot { flex: 0 0 4px; block-size: 4px; border-radius: 50%; background: var(--amber); }
+
+.checkout-list[data-drop-root] { outline: 1px solid var(--blue); outline-offset: -1px; }
+.checkout-file[data-drop-target] { background: var(--checkout-hover); outline: 1px solid var(--blue); outline-offset: -1px; }
+
+.checkout-editor { flex: 1; min-block-size: 0; min-inline-size: 0; }
+.checkout-failure button { margin-inline-start: 6px; }

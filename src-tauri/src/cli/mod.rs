@@ -38,7 +38,7 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
     let action = arguments::parse(args)?;
     let arguments::Action::Call {
         command,
-        params,
+        mut params,
         raw,
         follow,
     } = action
@@ -48,6 +48,10 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
         }
         return Ok(());
     };
+    if command == "android start" && params.get("cwd").is_none() {
+        params["cwd"] =
+            serde_json::json!(std::env::current_dir().map_err(|error| error.to_string())?);
+    }
     let request = Request {
         version: PROTOCOL,
         command,

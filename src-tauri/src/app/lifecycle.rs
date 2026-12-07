@@ -155,6 +155,7 @@ pub(super) fn setup(
 }
 
 pub(super) fn on_window_event(window: &Window, event: &WindowEvent) {
+    super::keep_awake::window_event(window, event);
     if let WindowEvent::CloseRequested { api, .. } = event {
         if !window.state::<Running>().quit.load(Ordering::Acquire) {
             api.prevent_close();
@@ -181,6 +182,8 @@ pub(super) fn on_run_event(app: &AppHandle, event: RunEvent) {
         }
         RunEvent::Exit => {
             app.state::<Running>().quit.store(true, Ordering::Release);
+            app.state::<super::android_preview::AndroidPreviews>()
+                .shutdown();
             app.state::<super::program_output::Programs>().shutdown();
             app.state::<CheckoutWatches>().shutdown();
             app.state::<CodexManager>().shutdown();

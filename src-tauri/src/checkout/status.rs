@@ -26,6 +26,8 @@ pub struct CheckoutStatus {
     pub(super) unborn: bool,
     pub(super) changes: Vec<Change>,
     truncated: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    unpublished: Vec<String>,
     #[serde(skip)]
     has_changes: bool,
 }
@@ -121,6 +123,56 @@ pub(super) fn get_status(root: &Path) -> Result<CheckoutStatus, String> {
 #[tauri::command]
 pub async fn checkout_status(cwd: String) -> Result<CheckoutStatus, String> {
     background(move || get_status(&root_for(Path::new(&cwd))?)).await
+}
+
+#[tauri::command]
+pub async fn checkout_explorer_status(cwd: String) -> Result<CheckoutStatus, String> {
+    background(move || {
+        let root = root_for(Path::new(&cwd))?;
+        let mut status = get_status(&root)?;
+        if !status.unborn && (status.ahead > 0 || status.upstream.is_none()) {
+            let output = if status.upstream.is_some() {
+                read_git(
+                    &root,
+                    &[
+                        "diff",
+                        "--name-only",
+                        "-z",
+                        "--no-renames",
+                        "@{upstream}...HEAD",
+                        "--",
+                    ],
+                )?
+            } else {
+                read_git(
+                    &root,
+                    &[
+                        "log",
+                        "--format=",
+                        "--name-only",
+                        "-z",
+                        "--no-renames",
+                        "HEAD",
+                        "--not",
+                        "--remotes",
+                        "--",
+                    ],
+                )?
+            };
+            status.truncated |= output.truncated;
+            status.unpublished = output
+                .bytes
+                .split_inclusive(|byte| *byte == 0)
+                .filter_map(|path| std::str::from_utf8(path.strip_suffix(&[0])?).ok())
+                .filter(|path| !path.is_empty())
+                .map(str::to_owned)
+                .collect();
+            status.unpublished.sort_unstable();
+            status.unpublished.dedup();
+        }
+        Ok(status)
+    })
+    .await
 }
 
 #[cfg(test)]

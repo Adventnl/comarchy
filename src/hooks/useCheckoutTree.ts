@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { checkoutConnector } from '../connectors/checkoutConnector';
 import type { TreeReply } from '../shared/types/checkout';
 
-export function useCheckoutTree(cwd: string, directory: string, showHidden: boolean, showIgnored: boolean, revision: number) {
+export function useCheckoutTree(cwd: string, directory: string, showHidden: boolean, showIgnored: boolean, revision: number, plain: boolean) {
   const [result, setResult] = useState<TreeReply>();
   const [error, setError] = useState('');
   const refresh = useRef<() => void>(() => {});
@@ -18,7 +18,7 @@ export function useCheckoutTree(cwd: string, directory: string, showHidden: bool
       while (pending && current) {
         pending = false;
         try {
-          const data = await checkoutConnector.tree(cwd, directory, showHidden, showIgnored);
+          const data = await checkoutConnector.tree(cwd, directory, showHidden, showIgnored, plain);
           if (current) { setResult(data); setError(''); }
         } catch (reason) {
           if (current) setError(String(reason));
@@ -29,9 +29,9 @@ export function useCheckoutTree(cwd: string, directory: string, showHidden: bool
 
     refresh.current = () => { void read(); };
     return () => { current = false; };
-  }, [cwd, directory, showHidden, showIgnored]);
+  }, [cwd, directory, showHidden, showIgnored, plain]);
 
-  useEffect(() => { refresh.current(); }, [cwd, directory, showHidden, showIgnored, revision]);
+  useEffect(() => { refresh.current(); }, [cwd, directory, showHidden, showIgnored, plain, revision]);
 
   return { result, error };
 }

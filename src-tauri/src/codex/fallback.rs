@@ -11,7 +11,14 @@ pub fn run_supervisor_if_requested() {}
 pub struct CodexManager {}
 
 impl CodexManager {
-    pub fn open(&self, _: &Path, _: &str, _: &Path, _: Observe) -> Result<String, String> {
+    pub fn open(
+        &self,
+        _: &Path,
+        _: &str,
+        _: &Path,
+        _: Option<String>,
+        _: Observe,
+    ) -> Result<String, String> {
         Err("Structured Codex control is unavailable on this platform.".into())
     }
 

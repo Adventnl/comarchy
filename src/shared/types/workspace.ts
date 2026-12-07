@@ -23,6 +23,14 @@ export interface Workspace {
   repositories: Repository[];
 }
 
+export interface CloneOutput {
+  url: string;
+  startedAt: number;
+  lastOutputAt: number;
+  lines: string[];
+  result?: { type: 'success'; path: string } | { type: 'error'; message: string };
+}
+
 export interface WorkspaceFolder {
   path: string;
   plainFolder: boolean;

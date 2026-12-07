@@ -45,6 +45,8 @@ impl Running {
     }
 
     pub(super) fn retain_sessions(&self, app: &AppHandle, config: &Config) {
+        app.state::<super::android_preview::AndroidPreviews>()
+            .retain_sessions(config);
         app.state::<super::program_output::Programs>()
             .retain_sessions(config);
         self.output.lock().unwrap().retain(|id, _| {

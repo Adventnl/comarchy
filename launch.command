@@ -14,7 +14,7 @@ LOG = File.join(Dir.home, 'Library', 'Logs', 'Comarchy Launcher.log')
 LAUNCHER = File.join(Dir.home, 'Applications', 'Comarchy Launcher.app')
 CLI = File.join(ROOT, 'comarchy')
 CALLER_DIRECTORY = Dir.pwd
-BUILD_INPUTS = %w[src src-tauri public index.html package.json package-lock.json
+BUILD_INPUTS = %w[src src-tauri public index.html package.json package-lock.json scripts/tauri.mjs scripts/android-runtime
                   vite.config.* tsconfig*.json .npmrc .cargo rust-toolchain*].freeze
 
 def run!(*command, **options)

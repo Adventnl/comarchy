@@ -74,7 +74,13 @@ fn run(app: &AppHandle, generation: u64) -> Result<(), String> {
             let next = countdown.update(
                 Instant::now(),
                 running.activity.load(Ordering::Relaxed),
-                activity.chain((0..app.state::<Programs>().active()).map(|_| Activity::Busy)),
+                activity.chain(
+                    (0..app.state::<Programs>().active()
+                        + app
+                            .state::<crate::app::android_preview::AndroidPreviews>()
+                            .active())
+                        .map(|_| Activity::Busy),
+                ),
             );
             let mut state = shutdown.state.lock().unwrap();
             if state.generation != generation || running.quit.load(Ordering::Acquire) {

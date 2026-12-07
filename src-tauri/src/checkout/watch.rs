@@ -1,4 +1,4 @@
-use super::git::{git_path, root_for};
+use super::{explorer::explorer_root, git::git_path};
 use crate::platform::background;
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::{
@@ -60,19 +60,33 @@ pub(crate) fn start_watch(
     root: &Path,
     changed: impl Fn() + Send + 'static,
 ) -> Result<RecommendedWatcher, String> {
-    let git_dir = git_path(root, "--git-dir")?;
-    let common = git_path(root, "--git-common-dir")?;
+    watch(
+        root,
+        Some((
+            git_path(root, "--git-dir")?,
+            git_path(root, "--git-common-dir")?,
+        )),
+        changed,
+    )
+}
+
+fn watch(
+    root: &Path,
+    git: Option<(PathBuf, PathBuf)>,
+    changed: impl Fn() + Send + 'static,
+) -> Result<RecommendedWatcher, String> {
     let (pending, changes) = mpsc::sync_channel(1);
-    let (watch_root, watch_git_dir, watch_common) =
-        (root.to_owned(), git_dir.clone(), common.clone());
+    let watch_root = root.to_owned();
+    let watch_git = git.clone();
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
         if let Ok(event) = event {
             if !matches!(event.kind, EventKind::Access(_))
                 && (event.need_rescan()
-                    || event
-                        .paths
-                        .iter()
-                        .any(|path| relevant(path, &watch_root, &watch_git_dir, &watch_common)))
+                    || event.paths.iter().any(|path| {
+                        watch_git.as_ref().is_none_or(|(git_dir, common)| {
+                            relevant(path, &watch_root, git_dir, common)
+                        })
+                    }))
             {
                 let _ = pending.try_send(());
             }
@@ -82,20 +96,22 @@ pub(crate) fn start_watch(
     watcher
         .watch(root, RecursiveMode::Recursive)
         .map_err(|err| err.to_string())?;
-    if !git_dir.starts_with(root) {
-        watcher
-            .watch(&git_dir, RecursiveMode::Recursive)
-            .map_err(|err| err.to_string())?;
-    }
-    if !common.starts_with(root) && !common.starts_with(&git_dir) {
-        watcher
-            .watch(&common, RecursiveMode::NonRecursive)
-            .map_err(|err| err.to_string())?;
-        for path in [common.join("refs"), common.join("worktrees")] {
-            if path.is_dir() {
-                watcher
-                    .watch(&path, RecursiveMode::Recursive)
-                    .map_err(|err| err.to_string())?;
+    if let Some((git_dir, common)) = git {
+        if !git_dir.starts_with(root) {
+            watcher
+                .watch(&git_dir, RecursiveMode::Recursive)
+                .map_err(|err| err.to_string())?;
+        }
+        if !common.starts_with(root) && !common.starts_with(&git_dir) {
+            watcher
+                .watch(&common, RecursiveMode::NonRecursive)
+                .map_err(|err| err.to_string())?;
+            for path in [common.join("refs"), common.join("worktrees")] {
+                if path.is_dir() {
+                    watcher
+                        .watch(&path, RecursiveMode::Recursive)
+                        .map_err(|err| err.to_string())?;
+                }
             }
         }
     }
@@ -125,18 +141,25 @@ pub async fn checkout_watch(
     cwd: String,
     app: AppHandle,
     state: State<'_, CheckoutWatches>,
+    plain: Option<bool>,
 ) -> Result<String, String> {
     let state = state.inner().clone();
     background(move || {
-        let root = root_for(Path::new(&cwd))?;
+        let plain = plain.unwrap_or(false);
+        let root = explorer_root(&cwd, plain)?;
         let mut watches = state.0.lock().map_err(|err| err.to_string())?;
         if let Some(watch) = watches.get_mut(&root) {
             watch.users += 1;
         } else {
             let label = root.to_string_lossy().into_owned();
-            let watcher = start_watch(&root, move || {
+            let changed = move || {
                 let _ = app.emit("checkout-changed", &label);
-            })?;
+            };
+            let watcher = if plain {
+                watch(&root, None, changed)?
+            } else {
+                start_watch(&root, changed)?
+            };
             watches.insert(
                 root.clone(),
                 WatchEntry {

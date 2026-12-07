@@ -16,6 +16,7 @@ export interface CheckoutStatus {
   locked: boolean;
   unborn: boolean;
   changes: Change[];
+  unpublished?: string[];
   truncated: boolean;
 }
 
@@ -34,6 +35,7 @@ export interface TreeReply {
 export interface TextReply {
   text: string;
   truncated: boolean;
+  editable?: boolean;
 }
 
 export type GitAction =

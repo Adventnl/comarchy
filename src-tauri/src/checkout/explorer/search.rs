@@ -1,9 +1,6 @@
-use super::{hidden, FileEntry, TreeReply};
+use super::{explorer_root, hidden, tree_entries, FileEntry, TreeReply};
 use crate::{
-    checkout::{
-        git::{read_git, root_for},
-        paths::relative,
-    },
+    checkout::{git::read_git, paths::relative},
     platform::background,
 };
 use std::{collections::HashSet, ffi::OsStr, fs, path::Path};
@@ -68,20 +65,50 @@ pub(in crate::checkout) fn search(
     })
 }
 
+fn search_folder(root: &Path, query: &str, show_hidden: bool) -> Result<TreeReply, String> {
+    let query = query.trim().to_lowercase();
+    let mut entries = Vec::new();
+    let mut pending = vec![root.to_owned()];
+    let mut scanned = 0;
+    while let Some(directory) = pending.pop() {
+        for (entry, _) in tree_entries(root, &directory, root, show_hidden)? {
+            scanned += 1;
+            if scanned > 50_000 || entries.len() == MAX_MATCHES {
+                return Ok(TreeReply {
+                    entries,
+                    truncated: true,
+                });
+            }
+            if entry.directory {
+                pending.push(root.join(&entry.path));
+            }
+            if entry.name.to_lowercase().contains(&query) {
+                entries.push(entry);
+            }
+        }
+    }
+    Ok(TreeReply {
+        entries,
+        truncated: false,
+    })
+}
+
 #[tauri::command]
 pub async fn checkout_search(
     cwd: String,
     query: String,
     show_hidden: bool,
     show_ignored: bool,
+    plain: Option<bool>,
 ) -> Result<TreeReply, String> {
     background(move || {
-        search(
-            &root_for(Path::new(&cwd))?,
-            &query,
-            show_hidden,
-            show_ignored,
-        )
+        let plain = plain.unwrap_or(false);
+        let root = explorer_root(&cwd, plain)?;
+        if plain {
+            search_folder(&root, &query, show_hidden)
+        } else {
+            search(&root, &query, show_hidden, show_ignored)
+        }
     })
     .await
 }

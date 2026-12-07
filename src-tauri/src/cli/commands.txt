@@ -2,6 +2,7 @@ app status | Inspect the running app
 app show | Show the desktop window
 app hide | Hide the desktop window
 app quit --force:bool | Quit and stop all terminals
+android start ?cwd:path --module --variant --apk:path --build-script:path --avd --no-live:bool | Run an Android app in Comarchy
 workspace list | List workspaces and their IDs
 workspace show --workspace | Read one workspace
 workspace create name | Create and select a workspace

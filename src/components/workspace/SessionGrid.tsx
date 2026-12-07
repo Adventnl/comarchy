@@ -38,7 +38,7 @@ function weightsFor(split: Record<string, number[]>, key: string, count: number)
     : Array.from({ length: count }, () => 1);
 }
 
-export function Grid({ items, layout, width, maximized, split, sidebarHidden, hasError, onSplit, onReorder }: {
+export function Grid({ items, layout, width, maximized, split, sidebarHidden, hasError, onSplit }: {
   items: GridItem[];
   layout: 'wide' | 'tall';
   width: number;
@@ -47,7 +47,6 @@ export function Grid({ items, layout, width, maximized, split, sidebarHidden, ha
   sidebarHidden: boolean;
   hasError: boolean;
   onSplit: (key: string, value: number[]) => Promise<void>;
-  onReorder: (source: string, target: string) => void;
 }) {
   const surface = useRef<HTMLDivElement>(null);
   const [dragged, setDragged] = useState<{ key: string; value: number[] } | null>(null);
@@ -189,12 +188,7 @@ export function Grid({ items, layout, width, maximized, split, sidebarHidden, ha
         }} />)}
       {items.map(({ id, content, active }) => (
         <div key={id} className="panel-slot" data-panel={id} data-panel-active={active || undefined} hidden={!shown.has(id)}
-          style={maximized === id ? { inset: 0 } : geometry.get(id)}
-          onDragOver={(event) => { if (event.dataTransfer.types.includes('application/x-comarchy-session')) event.preventDefault(); }}
-          onDrop={(event) => {
-            const source = event.dataTransfer.getData('application/x-comarchy-session');
-            if (source && source !== id) { event.preventDefault(); onReorder(source, id); }
-          }}>
+          style={maximized === id ? { inset: 0 } : geometry.get(id)}>
           <div className="panel-frame">{content}</div>
         </div>
       ))}

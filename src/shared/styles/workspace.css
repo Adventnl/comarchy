@@ -209,6 +209,18 @@ button.toolbar-new-session { margin-inline-start: 4px; padding-inline: 9px; font
 .folder-actions button { min-height: 30px; }
 .folder-clone { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; user-select: text; }
 .folder-clone input { width: 100%; }
+.clone-progress { min-width: 0; padding: 6px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.clone-progress-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; overflow-wrap: anywhere; }
+.clone-progress-header [role='status'] { font-weight: 550; }
+.clone-progress-header button, .clone-progress-time { flex-shrink: 0; }
+.clone-progress-time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.clone-progress-detail, .clone-progress-idle, .clone-progress-error { margin-top: 3px; overflow-wrap: anywhere; user-select: text; }
+.clone-progress-detail, .clone-progress-idle, .clone-progress summary { color: var(--muted); }
+.clone-progress:has(details[open]) .clone-progress-detail[data-preview='true'] { display: none; }
+.clone-progress-error { color: var(--red); }
+.clone-progress details { margin-top: 4px; }
+.clone-progress summary { width: fit-content; cursor: pointer; }
+.clone-progress pre { max-height: 9rem; overflow: auto; margin: 5px 0 0; padding: 6px 8px; border-radius: 4px; background: var(--header); color: var(--text); font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .recent-repositories { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 10px; }
 .recent-repositories h2 { margin: 0 0 4px; color: var(--muted); font-size: inherit; font-weight: 500; }
 .recent-repositories ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
@@ -243,7 +255,7 @@ button.toolbar-new-session { margin-inline-start: 4px; padding-inline: 9px; font
 .checkout-name { color: var(--faint); font-family: var(--mono); font-size: 10px; flex-shrink: 2; }
 .checkout-name::before { content: '/'; color: #656b74; margin-right: 5px; }
 .session-reorder { position: relative; flex: none; align-self: stretch; display: flex; }
-button.drag-handle { cursor: grab; padding: 0 2px; border: 0; background: transparent; color: var(--muted); }
+button.drag-handle { cursor: grab; touch-action: none; padding: 0 2px; border: 0; background: transparent; color: var(--muted); }
 .session-reorder-options {
   position: absolute;
   inset-block-start: 100%;
@@ -483,3 +495,179 @@ button.repo-disclosure:not(:disabled):not([aria-disabled='true']):active { trans
 .program-error { margin: 0; padding: 6px 9px; overflow-wrap: anywhere; }
 .program-command { display: flex; gap: 6px; padding: 6px; border-top: 1px solid var(--line); }
 .program-command input { flex: 1; min-width: 0; font-family: var(--mono); }
+
+.app-shell[data-android-open='true'] {
+  grid-template-columns: var(--sidebar-track) minmax(0, 1fr) clamp(254px, var(--android-pane-width, 33vw), 56vw);
+  transition: none;
+}
+.window-toolbar .toolbar-android[aria-expanded='true'] {
+  background: var(--surface);
+  border-color: var(--line);
+  color: var(--text);
+}
+[data-android-open='true'] .agent-panel { grid-row: 2; }
+.android-preview {
+  grid-area: 2 / 3;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--panel);
+  border-inline-start: 1px solid var(--line);
+}
+.android-resizer {
+  position: absolute;
+  z-index: 2;
+  inset: 0 auto 0 -4px;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.android-resizer:hover, .android-resizer:focus-visible { background: var(--line-hover, var(--line)); }
+.android-header, .android-tabs, .android-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 12px;
+  background: var(--header);
+}
+.android-header {
+  min-height: 39px;
+  border-bottom: 1px solid var(--line);
+}
+.android-header > svg { width: 14px; height: 14px; flex: none; color: var(--muted); }
+.android-header h2 {
+  flex: 1;
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  font-weight: 650;
+}
+.android-header h2 span { color: var(--muted); font-weight: 400; }
+.android-tabs {
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.android-tabs button {
+  border-radius: 0;
+  border-bottom-width: 2px;
+  padding-inline: 4px;
+}
+.android-tabs button[aria-pressed='true'] { border-bottom-color: var(--blue); color: var(--text); }
+.android-launch {
+  display: grid;
+  gap: 12px;
+  padding: 18px 16px;
+  overflow: auto;
+}
+.android-launch label { display: grid; gap: 4px; color: var(--muted); }
+.android-launch select, .android-launch input { width: 100%; color: var(--text); }
+.android-launch .android-live { display: flex; align-items: center; gap: 6px; }
+.android-live input { width: auto; }
+.android-launch-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.android-setup { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.android-setup p { margin: 0; color: var(--muted); }
+.android-stage {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  margin: 14px 14px 12px;
+  container-type: size;
+}
+.android-handset {
+  --android-ratio: .45;
+  box-sizing: content-box;
+  position: relative;
+  width: min(calc(100cqw - 14px), calc((100cqh - 14px) * var(--android-ratio)));
+  aspect-ratio: var(--android-ratio);
+  border: 6px solid #292c32;
+  border-radius: 23px;
+  background: #101114;
+  box-shadow: 0 0 0 1px #545862, 0 10px 25px #0007;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+}
+.android-handset:focus-within { box-shadow: 0 0 0 1px var(--blue), 0 10px 25px #0007; }
+.android-display { display: block; width: 100%; height: 100%; }
+.android-handset[data-display='false'] .android-display { visibility: hidden; }
+.android-boot, .android-screen-status { display: grid; place-content: center; color: var(--muted); text-align: center; }
+.android-screen-status {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 12px;
+}
+.android-screen-status p { margin: 0 0 8px; }
+.android-handset textarea {
+  position: absolute;
+  top: 50%;
+  inset-inline-start: 50%;
+  width: 1px;
+  min-height: 0;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.android-error { margin: 0; padding: 8px 12px; color: var(--red); overflow-wrap: anywhere; }
+.android-tools-host { display: contents; }
+.android-devtools {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 36%;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+.android-devtools[data-expanded='true'] { flex-basis: 63%; }
+.android-log {
+  flex: 1;
+  margin: 0;
+  padding: 12px;
+  min-height: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--base);
+  font: 12px/1.55 var(--mono);
+  user-select: text;
+}
+.android-controls {
+  justify-content: space-between;
+  min-height: 39px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+}
+.android-navigation { display: flex; gap: 4px; }
+.android-rotate { transform: rotate(-30deg); }
+@media (max-width: 850px) {
+  .app-shell[data-android-open='true'] {
+    grid-template-columns: var(--sidebar-track) minmax(0, 1fr) clamp(254px, var(--android-pane-width, 33vw), 48vw);
+  }
+  .toolbar-android span { display: none; }
+  .window-toolbar[data-android-available='true'] .layout-picker { --toolbar-slot-width: 51px; }
+  .window-toolbar[data-android-available='true'] .toolbar-session { --toolbar-slot-width: 32px; }
+  .window-toolbar[data-android-available='true'] :is(.toolbar-layout-size, .toolbar-new-session span) { display: none; }
+}
+
+.toolbar-awake[aria-pressed="true"] { color: #a9c6ed; background: var(--hover); }
+.toolbar-awake-error {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline-end: 12px;
+  max-inline-size: min(360px, 90vw);
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--header);
+  color: var(--amber);
+  -webkit-app-region: no-drag;
+}

@@ -31,6 +31,20 @@ Build a local Mac application with `npm run tauri build`. Cargo places the app i
 - Repository settings accept a setup executable with one argument per line, literal environment entries, explicit checkout-relative environment files, and a `PORT` override. Keep secrets in a Git-ignored environment file. Use **Run setup** in a stopped panel to run the setup program in that checkout.
 - Source Control runs system Git. Pull is fast-forward only. Push is separate from commit. Operations that can change an active Codex checkout require stopping its terminal first.
 
+## Android app preview
+
+Open a session and select **Android** in the toolbar. Use the detected Gradle project or select **Choose APK**, choose a virtual device, then click **Run**. The app opens on a dedicated display in the docked pane. Use **Build** for build output and **Logcat** for app logs. **Rebuild on save** recompiles Gradle projects, and **Reload on APK change** reinstalls a replaced APK. Closing the pane keeps the preview running.
+
+Install Android Emulator, Platform-Tools and an Android system image, then create a virtual device in Android Studio’s Device Manager. Opening standalone APKs also requires SDK Build-Tools. Set the project’s `JAVA_HOME` in Repository settings if its compiler cannot find the JDK. Comarchy uses the SDK from `local.properties`, `ANDROID_HOME`, or the standard SDK location. The SDK image supplies the Android runtime. Comarchy bundles the scrcpy display server and the system webview needs H.264 WebCodecs support.
+
+On macOS and Linux, run these commands from a checkout open in Comarchy. `--build-script` runs an executable from your current directory and uses the APK it produces. Comarchy reruns it when checkout sources change. Pass `--no-live` to disable automatic updates or `--avd NAME` to pick a device.
+
+```sh
+comarchy android start --module app --variant debug
+comarchy android start --apk path/to/app.apk
+comarchy android start --build-script ./build.sh --apk build/outputs/app.apk
+```
+
 ## Comarchy Agent
 
 Open **Comarchy Agent** beside **New session**. Codex starts in the folder containing the installed Comarchy app or executable, or the checkout when launched with `launch.command`, with full access and approval prompts disabled. Hide the panel to keep it running, or use **Stop agent** to end the session.
@@ -56,7 +70,7 @@ comarchy session close SESSION_ID
 
 Use `--open` on `repo add` or `repo clone` to start Codex in each folder. Add `--mode shell` or `--mode setup` to `session new` to run a shell or the repository setup program. Use `--thread THREAD_ID` to resume a conversation and add `--fork` to fork it. Press **Ctrl+]** to detach from a terminal. `terminal read --follow` streams output, and `terminal write` accepts shell input and native Codex key sequences. Use `session status` to check whether structured prompts are available.
 
-Commands emit JSON. Errors go to stderr with a nonzero exit status. Batch folder commands report the result of each input even if part of the batch fails. `comarchy call GROUP COMMAND --json OBJECT` accepts camel-case parameters and absolute filesystem paths. Pass `--json -` to read the object from stdin. Terminal output responses include a generation token and a byte cursor. Pass both back with `--generation` and `--cursor` to continue reading the same terminal.
+Most commands emit JSON. Errors go to stderr with a nonzero exit status. Batch folder commands report the result of each input even if part of the batch fails. `comarchy call GROUP COMMAND --json OBJECT` accepts camel-case parameters and absolute filesystem paths. Pass `--json -` to read the object from stdin. Terminal output responses include a generation token and a byte cursor. Pass both back with `--generation` and `--cursor` to continue reading the same terminal.
 
 Use `comarchy shutdown on` to arm idle shutdown and `comarchy shutdown off` to cancel it. Closing sessions or quitting with an active Codex prompt requires `--force`.
 

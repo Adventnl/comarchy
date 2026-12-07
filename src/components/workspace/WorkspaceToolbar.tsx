@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FocusEvent, KeyboardEvent } from 'react';
-import { Check, ChevronDown, FolderOpen, History, LayoutGrid, PanelLeft, PanelRight, Plus, Settings } from 'lucide-react';
+import { Check, ChevronDown, FolderOpen, History, LayoutGrid, Monitor, MonitorOff, PanelLeft, PanelRight, Plus, Settings, Smartphone } from 'lucide-react';
 import type { Config, ShutdownStatus } from '../../shared/types/workspace';
 import { FolderActions, type FolderActionsProps } from './FolderActions';
 import { ShutdownControl } from './ShutdownControl';
+import { useKeepAwake } from '../../hooks/useKeepAwake';
 import { Presence } from '../motion/Presence';
 
 export const hasNativeTitlebarOverlay = /Mac/.test(navigator.platform);
@@ -20,6 +21,8 @@ interface WorkspaceToolbarProps {
   onHistory: () => void;
   onLayout: (layout: Config['layout']) => void;
   onNewSession: (() => void) | undefined;
+  androidOpen: boolean;
+  onToggleAndroid?: () => void;
   agentOpen: boolean;
   onToggleAgent: () => void;
   onSettings: () => void;
@@ -31,8 +34,10 @@ interface WorkspaceToolbarProps {
 export function WorkspaceToolbar({
   sidebarHidden, folders, layout, gridSize, hasHistory,
   onToggleSidebar, onHistory, onLayout, onNewSession, agentOpen, onToggleAgent, onSettings,
+  androidOpen, onToggleAndroid,
   shutdown, shutdownPending, onToggleShutdown,
 }: WorkspaceToolbarProps) {
+  const keepAwake = useKeepAwake();
   const [picker, setPicker] = useState<Picker | null>(null);
   const foldersTrigger = useRef<HTMLButtonElement>(null);
   const layoutTrigger = useRef<HTMLButtonElement>(null);
@@ -77,7 +82,8 @@ export function WorkspaceToolbar({
 
   const sidebarLabel = sidebarHidden ? 'Show sidebar' : 'Hide sidebar';
 
-  return <header className="window-toolbar" data-tauri-drag-region="true" aria-label="Workspace controls">
+  return <header className="window-toolbar" data-tauri-drag-region="true" aria-label="Workspace controls"
+    data-android-available={!!onToggleAndroid}>
     <div className="toolbar-navigation">
       <button type="button" className="icon-button" title={sidebarLabel} aria-label={sidebarLabel}
         aria-expanded={!sidebarHidden} onClick={onToggleSidebar}><PanelLeft /></button>
@@ -115,13 +121,23 @@ export function WorkspaceToolbar({
           </button>)}
         </Presence>
       </div>
+      {keepAwake.supported && <button type="button" className="icon-button toolbar-awake"
+        aria-label="Keep screen awake" aria-pressed={keepAwake.enabled} disabled={keepAwake.pending}
+        title={keepAwake.error || 'Keep screen awake while Comarchy is focused'}
+        onClick={() => void keepAwake.toggle()}>{keepAwake.enabled ? <Monitor /> : <MonitorOff />}</button>}
+      {keepAwake.error && <span className="toolbar-awake-error" role="status">{keepAwake.error}</span>}
       {shutdown && <ShutdownControl status={shutdown} pending={shutdownPending} onToggle={onToggleShutdown} />}
       <button type="button" className="icon-button" title="Settings" aria-label="Settings"
         onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); onSettings(); }}><Settings /></button>
       <div className="toolbar-slot toolbar-session" data-available={!!onNewSession} inert={!onNewSession}>
-        <button type="button" className="primary toolbar-new-session"
-          onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); onNewSession?.(); }}><Plus /> New session</button>
+        <button type="button" className="primary toolbar-new-session" title="New session" aria-label="New session"
+          onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); onNewSession?.(); }}><Plus /><span>New session</span></button>
       </div>
+      {onToggleAndroid && <button id="android-preview-toggle" type="button" className="text-button toolbar-android"
+        title="Android preview" aria-label="Android preview" aria-expanded={androidOpen}
+        aria-controls={androidOpen ? 'android-preview' : undefined} onClick={onToggleAndroid}>
+        <Smartphone /><span>Android</span>
+      </button>}
       <button id="comarchy-agent-toggle" type="button" className="text-button toolbar-agent" title="Comarchy Agent"
         aria-label="Comarchy Agent" aria-expanded={agentOpen} aria-controls="comarchy-agent-panel" onClick={onToggleAgent}>
         <PanelRight /><span>Comarchy Agent</span>

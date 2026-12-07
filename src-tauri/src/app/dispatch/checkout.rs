@@ -122,6 +122,7 @@ pub(super) async fn dispatch(app: &AppHandle, command: &str, p: &Params) -> Resu
                 p.optional("directory")?.unwrap_or_default(),
                 p.flag("hidden")?,
                 p.flag("ignored")?,
+                None,
             )
             .await?,
         ),
@@ -131,14 +132,19 @@ pub(super) async fn dispatch(app: &AppHandle, command: &str, p: &Params) -> Resu
                 p.required("query")?,
                 p.flag("hidden")?,
                 p.flag("ignored")?,
+                None,
             )
             .await?,
         ),
-        "files preview" => value(checkout::explorer::files::checkout_preview(cwd, path()?).await?),
+        "files preview" => {
+            value(checkout::explorer::files::checkout_preview(cwd, path()?, None).await?)
+        }
         "files media" => value(
-            json!({"base64": STANDARD.encode(checkout::explorer::files::preview_media(cwd, path()?).await?) }),
+            json!({"base64": STANDARD.encode(checkout::explorer::files::preview_media(cwd, path()?, false).await?) }),
         ),
-        "files reveal" => value(checkout::explorer::files::checkout_reveal(cwd, path()?).await?),
+        "files reveal" => {
+            value(checkout::explorer::files::checkout_reveal(cwd, path()?, None).await?)
+        }
         "files watch" => {
             let seconds: u64 = p.optional("timeout")?.unwrap_or(30);
             if !(1..=60).contains(&seconds) {

@@ -19,8 +19,8 @@ export const workspaceConnector = {
     listen<{ id: string; action: string; tab: Tab | null; revision: number }>('session-presentation', ({ payload }) => receive(payload)),
   openFolder: (path: string) =>
     invoke<WorkspaceFolder>('workspace_folder', { path }),
-  cloneRepository: (url: string, parent: string) =>
-    invoke<WorkspaceFolder>('workspace_clone', { url, parent }),
+  cloneRepository: (url: string, parent: string, onProgress: (line: string) => void) =>
+    invoke<WorkspaceFolder>('workspace_clone', { url, parent, onProgress: new Channel(onProgress) }),
   worktrees: (cwd: string, includeDirty: boolean) =>
     invoke<Worktree[]>('checkout_worktrees', { cwd, includeDirty }),
   removeWorktree: (cwd: string, path: string, confirmed: boolean, force: boolean) =>

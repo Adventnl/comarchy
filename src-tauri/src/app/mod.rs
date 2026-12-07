@@ -1,7 +1,9 @@
+pub(crate) mod android_preview;
 mod automation;
 mod commands;
 #[cfg(unix)]
 mod dispatch;
+mod keep_awake;
 mod lifecycle;
 mod power;
 mod program_output;
@@ -33,8 +35,13 @@ pub(crate) fn run(show: bool, #[cfg(unix)] listener: crate::cli::Listener) -> ta
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_notification::init())
         .manage(Running::default())
+        .manage(android_preview::AndroidPreviews::default())
         .manage(program_output::Programs::default())
         .manage(power::Shutdown::default())
+        .manage(keep_awake::KeepAwake::default())
+        .manage(std::sync::Arc::new(
+            checkout::explorer::mutations::FileClipboard::default(),
+        ))
         .manage(CheckoutState::default())
         .manage(checkout::watch::CheckoutWatches::default())
         .manage(PtyManager::default())
@@ -57,6 +64,7 @@ pub(crate) fn run(show: bool, #[cfg(unix)] listener: crate::cli::Listener) -> ta
             automation::workspace_presentation,
             power::set_shutdown_when_idle,
             power::shutdown_status,
+            keep_awake::set_keep_awake,
             terminal_launch::start_terminal,
             terminal_launch::attach_terminal,
             terminals::write_terminal,
@@ -66,6 +74,17 @@ pub(crate) fn run(show: bool, #[cfg(unix)] listener: crate::cli::Listener) -> ta
             program_output::start_program,
             program_output::read_program,
             program_output::stop_program,
+            android_preview::android_projects,
+            android_preview::start_android_preview,
+            android_preview::read_android_preview,
+            android_preview::android_devices,
+            android_preview::android_preview_log,
+            android_preview::subscribe_android_video,
+            android_preview::unsubscribe_android_video,
+            android_preview::acknowledge_android_video,
+            android_preview::take_android_request,
+            android_preview::android_preview_input,
+            android_preview::stop_android_preview,
             commands::codex_send,
             commands::codex_history,
             terminal_launch::codex_can_resume,
@@ -74,6 +93,7 @@ pub(crate) fn run(show: bool, #[cfg(unix)] listener: crate::cli::Listener) -> ta
             checkout::git::workspace_clone,
             checkout::branches::checkout_branch,
             checkout::status::checkout_status,
+            checkout::status::checkout_explorer_status,
             checkout::branches::listing::checkout_branches,
             checkout::branches::checkout_fetch_branches,
             checkout::branches::checkout_switch_branch,
@@ -87,6 +107,10 @@ pub(crate) fn run(show: bool, #[cfg(unix)] listener: crate::cli::Listener) -> ta
             checkout::explorer::files::checkout_preview,
             checkout::explorer::files::checkout_preview_media,
             checkout::explorer::files::checkout_reveal,
+            checkout::explorer::mutations::checkout_create_entry,
+            checkout::explorer::mutations::checkout_save_file,
+            checkout::explorer::mutations::checkout_copy_entry,
+            checkout::explorer::mutations::checkout_import_entries,
             checkout::watch::checkout_watch,
             checkout::watch::checkout_unwatch,
         ])

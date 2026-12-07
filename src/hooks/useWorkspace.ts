@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { blankSettings } from '../shared/utils/workspace';
 import { fileName } from '../shared/utils/files';
 import { COMARCHY_AGENT_ID } from '../shared/types/workspace';
-import type { Config, LaunchMode, LaunchRequest, LiveState, Repository, Session, Tab, TerminalSnapshot, WorkspaceFolder, Worktree } from '../shared/types/workspace';
+import type { CloneOutput, Config, LaunchMode, LaunchRequest, LiveState, Repository, Session, Tab, TerminalSnapshot, WorkspaceFolder, Worktree } from '../shared/types/workspace';
 
 const isMac = /Mac/.test(navigator.platform);
 
@@ -35,7 +35,8 @@ export function useWorkspace() {
   const starting = useRef(new Set<string>());
   const [focus, setFocus] = useState<string | null>(null);
   const folderBusy = useRef(false);
-  const [folderOperation, setFolderOperation] = useState<'choosing' | 'cloning'>();
+  const [folderOperation, setFolderOperation] = useState(false);
+  const [cloneOutput, setCloneOutput] = useState<CloneOutput>();
   const closeRequests = useRef(0);
   const closingBatch = useRef(false);
   const removing = useRef(false);
@@ -240,13 +241,27 @@ export function useWorkspace() {
   async function cloneRepository(url: string) {
     if (folderBusy.current) return false;
     folderBusy.current = true;
-    setFolderOperation('choosing');
+    setFolderOperation(true);
     setError('');
     try {
       const parent = await desktopConnector.choose({ directory: true, title: 'Choose clone location' });
       if (typeof parent !== 'string') return false;
-      setFolderOperation('cloning');
-      const folder = await workspaceConnector.cloneRepository(url, parent);
+      const startedAt = performance.now();
+      setCloneOutput({ url, startedAt, lastOutputAt: startedAt, lines: [] });
+      function updateOutput(update: (output: CloneOutput) => CloneOutput) {
+        setCloneOutput((output) => output?.startedAt === startedAt ? update(output) : output);
+      }
+      let folder: WorkspaceFolder;
+      try {
+        folder = await workspaceConnector.cloneRepository(url, parent, (line) => {
+          const lastOutputAt = performance.now();
+          updateOutput((output) => ({ ...output, lastOutputAt, lines: [...output.lines.slice(-99), line] }));
+        });
+      } catch (reason) {
+        updateOutput((output) => ({ ...output, result: { type: 'error', message: String(reason) } }));
+        return false;
+      }
+      updateOutput((output) => ({ ...output, result: { type: 'success', path: folder.path } }));
       try {
         await openRepository(await addFolder(folder));
       } catch {
@@ -258,14 +273,14 @@ export function useWorkspace() {
       return false;
     } finally {
       folderBusy.current = false;
-      setFolderOperation(undefined);
+      setFolderOperation(false);
     }
   }
 
   async function openFolder(startSession = false, path?: string) {
     if (folderBusy.current) return;
     folderBusy.current = true;
-    setFolderOperation('choosing');
+    setFolderOperation(true);
     setError('');
     try {
       const chosen = path ?? await desktopConnector.choose({ directory: true, title: 'Open from Folder' });
@@ -276,7 +291,7 @@ export function useWorkspace() {
     } catch (reason) { setError(String(reason)); }
     finally {
       folderBusy.current = false;
-      setFolderOperation(undefined);
+      setFolderOperation(false);
     }
   }
 
@@ -606,5 +621,5 @@ export function useWorkspace() {
     }
   }
 
-  return { config, folderOperation, cloneRepository, focusSession, focusTerminal, setMaximized, maximized, composing, launches, states, trees, overlay, setOverlay, repoMenu, setRepoMenu, error, setError, width, workspaceSurface, workspace, groups, visible, recent, selected, selectedRepo, selectedTerminals, clearTerminalSelection, update, refreshTrees, openOverlay, openFolder, editRepo, launch, addSession, closeSession, removeRepositories, removingRepositories, removeWorktree, switchBranch, moveSession, toggleComposer, terminalFocus, sessionViews, finishLaunch, reorderSession };
+  return { config, folderOperation, cloneOutput, dismissCloneOutput: () => setCloneOutput(undefined), cloneRepository, focusSession, focusTerminal, setMaximized, maximized, composing, launches, states, trees, overlay, setOverlay, repoMenu, setRepoMenu, error, setError, width, workspaceSurface, workspace, groups, visible, recent, selected, selectedRepo, selectedTerminals, clearTerminalSelection, update, refreshTrees, openOverlay, openFolder, editRepo, launch, addSession, closeSession, removeRepositories, removingRepositories, removeWorktree, switchBranch, moveSession, toggleComposer, terminalFocus, sessionViews, finishLaunch, reorderSession };
 }

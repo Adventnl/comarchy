@@ -1,4 +1,5 @@
 pub(crate) mod files;
+pub(crate) mod mutations;
 pub(crate) mod search;
 
 use super::{
@@ -7,7 +8,11 @@ use super::{
 };
 use crate::platform::background;
 use serde::Serialize;
-use std::{collections::HashSet, fs, path::Path};
+use std::{
+    collections::HashSet,
+    fs,
+    path::{Path, PathBuf},
+};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -223,16 +228,38 @@ pub async fn checkout_tree(
     directory: String,
     show_hidden: bool,
     show_ignored: bool,
+    plain: Option<bool>,
 ) -> Result<TreeReply, String> {
     background(move || {
-        read_tree(
-            &root_for(Path::new(&cwd))?,
-            &directory,
-            show_hidden,
-            show_ignored,
-        )
+        let plain = plain.unwrap_or(false);
+        let root = explorer_root(&cwd, plain)?;
+        if plain {
+            let base = inside(&root, relative(&directory, true)?)?;
+            let entries = tree_entries(&root, &base, &root, show_hidden)?;
+            return Ok(TreeReply {
+                truncated: entries.len() > MAX_ENTRIES,
+                entries: entries
+                    .into_iter()
+                    .take(MAX_ENTRIES)
+                    .map(|(entry, _)| entry)
+                    .collect(),
+            });
+        }
+        read_tree(&root, &directory, show_hidden, show_ignored)
     })
     .await
 }
 
 const MAX_ENTRIES: usize = 2_000;
+
+pub(super) fn explorer_root(cwd: &str, plain: bool) -> Result<PathBuf, String> {
+    let path = Path::new(cwd);
+    if !plain {
+        return root_for(path);
+    }
+    let root = path.canonicalize().map_err(|err| err.to_string())?;
+    if !root.is_dir() {
+        return Err("Choose a folder.".into());
+    }
+    Ok(root)
+}

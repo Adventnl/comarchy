@@ -23,7 +23,7 @@ export function StatusDot({ state }: { state: LiveState['status'] }) {
   return <span className={'status-dot status-' + state} aria-hidden="true" />;
 }
 
-export function SessionPanel({ session, repo, request, live, preferences, terminalFocus, requestedView, visible, maximized, composer, selected, onFocus, onMaximize, onMoveEarlier, onMoveLater, onClose, onLaunch, onLaunchSettled, onComposer, onSwitchBranch }: {
+export function SessionPanel({ session, repo, request, live, preferences, terminalFocus, requestedView, visible, maximized, composer, selected, onFocus, onMaximize, onMoveEarlier, onMoveLater, onMoveTo, onClose, onLaunch, onLaunchSettled, onComposer, onSwitchBranch }: {
   session: Session;
   repo: Repository;
   request: LaunchRequest | undefined;
@@ -39,6 +39,7 @@ export function SessionPanel({ session, repo, request, live, preferences, termin
   onMaximize: () => void;
   onMoveEarlier?: () => void;
   onMoveLater?: () => void;
+  onMoveTo: (target: string) => void;
   onClose: () => void;
   onLaunch: (mode: LaunchMode, threadId?: string | null) => void;
   onLaunchSettled: (message?: string) => void;
@@ -47,6 +48,8 @@ export function SessionPanel({ session, repo, request, live, preferences, termin
 }) {
   const [moveMenu, setMoveMenu] = useState(false);
   const moveButton = useRef<HTMLButtonElement>(null);
+  const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  const dragged = useRef(false);
   const composing = composer;
   const id = session.id;
   const tabButtons = useRef<Array<HTMLButtonElement | null>>([]);
@@ -55,7 +58,9 @@ export function SessionPanel({ session, repo, request, live, preferences, termin
   const { tab, setTab, branch, error, readyKey, status, displayStatus, thread, resumeThread, checkingResume, launchKey, connect, write, resize, report, start, isStopped, hasFailed, processLabel, editor, chooseComposer, send, clipboard } =
     useSessionPanel({ session, request, live, visible, plainFolder: repo.plainFolder, terminalFocus, requestedView, composing, codexPath: preferences.codexPath, onLaunch, onLaunchSettled, onComposer });
 
-  const availableTabs = repo.plainFolder ? tabs.filter(({ title }) => title === 'Terminal' || title === 'Output') : tabs;
+  const availableTabs = repo.plainFolder ? tabs.filter(({ title }) => title !== 'Source Control' && title !== 'Branches') : tabs;
+  const [explorerOpened, setExplorerOpened] = useState(false);
+  if (tab === 'Explorer' && !explorerOpened) setExplorerOpened(true);
   const outputIndex = availableTabs.length - 1;
   const index = availableTabs.findIndex(({ title }) => title === tab);
   const [slide, setSlide] = useState<{ index: number; direction?: 'forward' | 'backward' }>({ index });
@@ -97,14 +102,37 @@ export function SessionPanel({ session, repo, request, live, preferences, termin
             setMoveMenu(false);
           }
         }}>
-          <button type="button" ref={moveButton} className="drag-handle" draggable
+          <button type="button" ref={moveButton} className="drag-handle"
             aria-label="Reorder session" aria-expanded={moveMenu} title="Reorder session"
-            disabled={!onMoveEarlier && !onMoveLater} onClick={() => setMoveMenu((open) => !open)}
-            onDragStart={(event) => {
+            disabled={!onMoveEarlier && !onMoveLater}
+            onClick={(event) => {
+              if (event.detail && dragged.current) {
+                dragged.current = false;
+                return;
+              }
+              setMoveMenu((open) => !open);
+            }}
+            onPointerDown={(event) => {
+              if (event.button !== 0 || !event.isPrimary) return;
+              dragged.current = false;
+              drag.current = { x: event.clientX, y: event.clientY, moved: false };
+              event.currentTarget.setPointerCapture(event.pointerId);
+            }}
+            onPointerMove={(event) => {
+              const origin = drag.current;
+              if (!origin || origin.moved || Math.hypot(event.clientX - origin.x, event.clientY - origin.y) < 6) return;
+              origin.moved = true;
               setMoveMenu(false);
-              event.dataTransfer.effectAllowed = 'move';
-              event.dataTransfer.setData('application/x-comarchy-session', id);
-            }}><GripVertical /></button>
+            }}
+            onPointerUp={(event) => {
+              const moved = drag.current?.moved;
+              drag.current = null;
+              if (!moved) return;
+              dragged.current = true;
+              const target = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-panel]')?.dataset.panel;
+              if (target && target !== id) onMoveTo(target);
+            }}
+            onLostPointerCapture={() => { drag.current = null; }}><GripVertical /></button>
           <Presence open={moveMenu} variant="popover" className="session-reorder-options" role="group" aria-label="Reorder session">
             <button type="button" disabled={!onMoveEarlier} onClick={() => {
               onMoveEarlier?.();
@@ -180,10 +208,10 @@ export function SessionPanel({ session, repo, request, live, preferences, termin
             send={send} onClose={onComposer} />
         </Presence>
       </div>
+      <div className="session-view" id={id + '-view-1'} role="tabpanel" aria-labelledby={id + '-tab-1'} hidden={tab !== 'Explorer'}>
+        {explorerOpened && <Explorer key={session.cwd} cwd={session.cwd} plain={!!repo.plainFolder} visible={tab === 'Explorer' && visible} />}
+      </div>
       {!repo.plainFolder && <>
-        <div className="session-view" id={id + '-view-1'} role="tabpanel" aria-labelledby={id + '-tab-1'} hidden={tab !== 'Explorer'}>
-          {tab === 'Explorer' && <Explorer key={session.cwd} cwd={session.cwd} />}
-        </div>
         <div className="session-view" data-direction={slide.direction} id={id + '-view-2'} role="tabpanel" aria-labelledby={id + '-tab-2'} hidden={tab !== 'Source Control'}>
           {tab === 'Source Control' && <SourceControl key={session.cwd} cwd={session.cwd} />}
         </div>

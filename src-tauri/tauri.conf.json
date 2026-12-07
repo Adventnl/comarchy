@@ -25,7 +25,7 @@
       "maximized": true,
       "theme": "Dark",
       "backgroundColor": "#151618",
-      "dragDropEnabled": false
+      "dragDropEnabled": true
     }],
     "security": {
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost; worker-src 'self' blob:; img-src 'self' data: blob:; font-src 'self' data:"

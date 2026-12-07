@@ -12,7 +12,7 @@ interface Subscription {
 
 const subscriptions = new Map<string, Subscription>();
 
-export function watchCheckout(cwd: string, refresh: () => void, report: Subscriber['report']) {
+export function watchCheckout(cwd: string, refresh: () => void, report: Subscriber['report'], plain = false) {
   let subscription = subscriptions.get(cwd);
   if (!subscription) {
     const subscribers = new Set<Subscriber>();
@@ -22,7 +22,7 @@ export function watchCheckout(cwd: string, refresh: () => void, report: Subscrib
         if (path === watched) subscribers.forEach((subscriber) => subscriber.refresh());
       });
       try {
-        const path = await checkoutConnector.watch(cwd);
+        const path = await checkoutConnector.watch(cwd, plain);
         watched = path;
         subscribers.forEach((subscriber) => subscriber.refresh());
         return async () => {

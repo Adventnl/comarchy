@@ -1,6 +1,6 @@
 use crate::{
     checkout::{
-        git::root_for,
+        explorer::explorer_root,
         paths::{inside, relative},
     },
     platform::background,
@@ -9,17 +9,20 @@ use serde::Serialize;
 use std::{fs, io::Read, path::Path, process::Command};
 use tauri::ipc::Response;
 
-const MAX_PREVIEW: usize = 256 * 1024;
+pub(super) const MAX_PREVIEW: usize = 256 * 1024;
 const MAX_MEDIA: usize = 32 * 1024 * 1024;
 const MAX_DOCUMENT_XML: usize = 4 * 1024 * 1024;
 
-fn open_preview(cwd: &str, path: &str) -> Result<fs::File, String> {
-    let root = root_for(Path::new(cwd))?;
-    let full = inside(&root, relative(path, false)?)?;
+fn open_preview(cwd: &str, path: &str, plain: bool) -> Result<(fs::File, bool), String> {
+    let root = explorer_root(cwd, plain)?;
+    let path = relative(path, false)?;
+    let full = inside(&root, path)?;
     if !full.is_file() {
         return Err("Select a regular file to preview.".into());
     }
-    fs::File::open(full).map_err(|err| err.to_string())
+    let regular = fs::symlink_metadata(root.join(path)).is_ok_and(|metadata| metadata.is_file());
+    let file = fs::File::open(full).map_err(|err| err.to_string())?;
+    Ok((file, regular))
 }
 
 fn extension(path: &str) -> String {
@@ -30,7 +33,7 @@ fn extension(path: &str) -> String {
         .to_ascii_lowercase()
 }
 
-fn read_preview(reader: impl Read, limit: usize) -> Result<Vec<u8>, String> {
+pub(super) fn read_preview(reader: impl Read, limit: usize) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     reader
         .take(limit as u64 + 1)
@@ -40,11 +43,21 @@ fn read_preview(reader: impl Read, limit: usize) -> Result<Vec<u8>, String> {
 }
 
 #[tauri::command]
-pub async fn checkout_preview_media(cwd: String, path: String) -> Result<Response, String> {
-    preview_media(cwd, path).await.map(Response::new)
+pub async fn checkout_preview_media(
+    cwd: String,
+    path: String,
+    plain: Option<bool>,
+) -> Result<Response, String> {
+    preview_media(cwd, path, plain.unwrap_or(false))
+        .await
+        .map(Response::new)
 }
 
-pub(crate) async fn preview_media(cwd: String, path: String) -> Result<Vec<u8>, String> {
+pub(crate) async fn preview_media(
+    cwd: String,
+    path: String,
+    plain: bool,
+) -> Result<Vec<u8>, String> {
     background(move || {
         if !matches!(
             extension(&path).as_str(),
@@ -52,7 +65,7 @@ pub(crate) async fn preview_media(cwd: String, path: String) -> Result<Vec<u8>, 
         ) {
             return Err("Inline preview is unavailable for this format.".into());
         }
-        let bytes = read_preview(open_preview(&cwd, &path)?, MAX_MEDIA)?;
+        let bytes = read_preview(open_preview(&cwd, &path, plain)?.0, MAX_MEDIA)?;
         if bytes.len() > MAX_MEDIA {
             return Err("This file exceeds the 32 MB preview limit.".into());
         }
@@ -101,12 +114,14 @@ fn word_preview(file: fs::File) -> Result<Preview, String> {
             return Ok(Preview {
                 text,
                 truncated: true,
+                editable: false,
             });
         }
     }
     Ok(Preview {
         text,
         truncated: false,
+        editable: false,
     })
 }
 
@@ -115,12 +130,17 @@ fn word_preview(file: fs::File) -> Result<Preview, String> {
 pub struct Preview {
     text: String,
     truncated: bool,
+    editable: bool,
 }
 
 #[tauri::command]
-pub async fn checkout_preview(cwd: String, path: String) -> Result<Preview, String> {
+pub async fn checkout_preview(
+    cwd: String,
+    path: String,
+    plain: Option<bool>,
+) -> Result<Preview, String> {
     background(move || {
-        let file = open_preview(&cwd, &path)?;
+        let (file, regular) = open_preview(&cwd, &path, plain.unwrap_or(false))?;
         if extension(&path) == "docx" {
             return word_preview(file);
         }
@@ -140,15 +160,16 @@ pub async fn checkout_preview(cwd: String, path: String) -> Result<Preview, Stri
         Ok(Preview {
             text: text.to_owned(),
             truncated,
+            editable: !truncated && regular,
         })
     })
     .await
 }
 
 #[tauri::command]
-pub async fn checkout_reveal(cwd: String, path: String) -> Result<(), String> {
+pub async fn checkout_reveal(cwd: String, path: String, plain: Option<bool>) -> Result<(), String> {
     background(move || {
-        let root = root_for(Path::new(&cwd))?;
+        let root = explorer_root(&cwd, plain.unwrap_or(false))?;
         let relative = relative(&path, false)?;
         let parent = inside(
             &root,

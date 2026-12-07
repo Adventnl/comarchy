@@ -61,7 +61,8 @@ pub(super) async fn dispatch(app: &AppHandle, command: &str, p: &Params) -> Resu
             let mut failed = false;
             for item in items {
                 let result = if let Some(parent) = &parent {
-                    checkout::git::workspace_clone(item.clone(), parent.clone()).await
+                    checkout::git::clone_workspace_repository(item.clone(), parent.clone(), None)
+                        .await
                 } else if Path::new(&item).is_absolute() {
                     checkout::git::workspace_folder(item.clone()).await
                 } else {

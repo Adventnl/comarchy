@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { ChevronRight, Ellipsis, FolderClosed, FolderGit2, FolderMinus, FolderPlus, GitBranch, GitFork, History, ListChecks, Plus, Settings, Trash2, X } from 'lucide-react';
 import { Grid, terminalRows } from '../../components/workspace/SessionGrid';
 import { FolderActions } from '../../components/workspace/FolderActions';
+import { CloneProgress } from '../../components/workspace/CloneProgress';
 import { CleanupDialog } from '../../components/workspace/CleanupDialog';
 import { AgentPanel } from '../../components/workspace/AgentPanel';
+import { AndroidPreview } from '../../components/workspace/AndroidPreview';
 import { RepositoryRow } from '../../components/workspace/RepositoryRow';
 import { hasNativeTitlebarOverlay, WorkspaceToolbar } from '../../components/workspace/WorkspaceToolbar';
 import { SessionPanel, StatusDot } from '../../components/session/SessionPanel';
@@ -13,17 +15,33 @@ import { statusLabel } from '../../shared/utils/workspace';
 import { fileName } from '../../shared/utils/files';
 import { COMARCHY_AGENT_ID } from '../../shared/types/workspace';
 import { useWorkspace } from '../../hooks/useWorkspace';
+import { useAndroidProjects, useAndroidRequest } from '../../hooks/useAndroidPreview';
+import type { AndroidProject } from '../../shared/types/androidPreview';
 import { useShutdown } from '../../hooks/useShutdown';
 import { Disclosure } from '../../components/motion/Disclosure';
 import { Presence } from '../../components/motion/Presence';
 
 export function WorkspaceScreen() {
-  const { config, folderOperation, cloneRepository, focusSession, focusTerminal, setMaximized, maximized: requestedMaximized, composing, launches, states, trees, overlay, setOverlay, repoMenu, setRepoMenu, error, setError, width, workspaceSurface, workspace, groups, visible, recent, selected, selectedRepo, selectedTerminals, clearTerminalSelection, update, refreshTrees, openOverlay, openFolder, editRepo, launch, addSession, closeSession, removeRepositories, removingRepositories, removeWorktree, switchBranch, moveSession, toggleComposer, terminalFocus, sessionViews, finishLaunch, reorderSession } = useWorkspace();
+  const { config, folderOperation, cloneOutput, dismissCloneOutput, cloneRepository, focusSession, focusTerminal, setMaximized, maximized: requestedMaximized, composing, launches, states, trees, overlay, setOverlay, repoMenu, setRepoMenu, error, setError, width, workspaceSurface, workspace, groups, visible, recent, selected, selectedRepo, selectedTerminals, clearTerminalSelection, update, refreshTrees, openOverlay, openFolder, editRepo, launch, addSession, closeSession, removeRepositories, removingRepositories, removeWorktree, switchBranch, moveSession, toggleComposer, terminalFocus, sessionViews, finishLaunch, reorderSession } = useWorkspace();
   const [repoSelection, setRepoSelection] = useState<{ workspaceId: string; ids: string[]; anchor?: string; active: boolean }>();
   const [collapsedWorkspace, setCollapsedWorkspace] = useState<string>();
   const [cleanup, setCleanup] = useState<{ workspaceId: string; ids: string[] }>();
   const [agentOpen, setAgentOpen] = useState(false);
   const [agentFocus, setAgentFocus] = useState(0);
+  const [androidTarget, setAndroidTarget] = useState<{ id: string; cwd: string; projects: AndroidProject[] }>();
+  const [androidWidth, setAndroidWidth] = useState<number>();
+  const [androidToolsHost, setAndroidToolsHost] = useState<HTMLDivElement | null>(null);
+  const [androidRequest, setAndroidRequest] = useAndroidRequest();
+  const requestedSession = visible.find((session) => session.id === androidRequest);
+  const requestedProjects = useAndroidProjects(requestedSession?.id, requestedSession?.cwd);
+  useEffect(() => {
+    if (!requestedSession || !requestedProjects) return;
+    setAgentOpen(false);
+    setAndroidTarget({ id: requestedSession.id, cwd: requestedSession.cwd, projects: requestedProjects });
+    setAndroidRequest(undefined);
+  }, [requestedSession, requestedProjects, setAndroidRequest]);
+  const androidProjects = useAndroidProjects(selected?.id, selected?.cwd);
+  const androidSession = visible.find((session) => session.id === androidTarget?.id && session.cwd === androidTarget.cwd);
   const selectionButton = useRef<HTMLButtonElement>(null);
   const shutdown = useShutdown(hasNativeTitlebarOverlay, setError);
   const maximized = visible.some((session) => session.id === requestedMaximized) ? requestedMaximized : null;
@@ -106,8 +124,7 @@ export function WorkspaceScreen() {
   const layoutText = layout.length > 1 && new Set(layout).size > 1 ? layout.join(' + ') : `${layout[0]} × ${layout.length}`;
 
   const folders = {
-    busy: !!folderOperation,
-    cloning: folderOperation === 'cloning',
+    busy: folderOperation,
     onOpenFolder: () => { void openFolder(true); },
     onClone: cloneRepository,
   };
@@ -119,6 +136,7 @@ export function WorkspaceScreen() {
   };
 
   return <div className={shellClass} data-sidebar-hidden={config.sidebarHidden} data-agent-open={agentOpen}
+    data-android-open={!!androidSession} style={androidWidth ? { '--android-pane-width': androidWidth + 'px' } as CSSProperties : undefined}
     onPointerDownCapture={leaveTerminalHeaders} onFocusCapture={leaveTerminalHeaders}>
     <WorkspaceToolbar sidebarHidden={config.sidebarHidden} folders={folders}
       layout={config.layout} gridSize={visible.length ? (maximized ? '1 × 1' : layoutText) : undefined}
@@ -134,9 +152,19 @@ export function WorkspaceScreen() {
         if (selected) void addSession(selectedRepo, selected.name, selected.cwd, 'codex');
         else openOverlay('new', selectedRepo);
       } : undefined}
+      androidOpen={!!androidSession} onToggleAndroid={androidSession || (selected && androidProjects) ? () => {
+        if (androidSession) setAndroidTarget(undefined);
+        else if (selected && androidProjects) {
+          setAgentOpen(false);
+          setAndroidTarget({ id: selected.id, cwd: selected.cwd, projects: androidProjects });
+        }
+      } : undefined}
       agentOpen={agentOpen} onToggleAgent={() => {
         setAgentOpen(!agentOpen);
-        if (!agentOpen) setAgentFocus((value) => value + 1);
+        if (!agentOpen) {
+          setAndroidTarget(undefined);
+          setAgentFocus((value) => value + 1);
+        }
       }}
       onSettings={() => setOverlay({ type: 'settings' })} />
     <aside className="sidebar" aria-label="Workspace sidebar" inert={config.sidebarHidden}
@@ -246,6 +274,7 @@ export function WorkspaceScreen() {
     </aside>
     <main className="workspace" ref={workspaceSurface}>
       {error && <div className="workspace-error" role="alert"><span>{error}</span><button className="icon-button" aria-label="Dismiss error" onClick={() => setError('')}><X /></button></div>}
+      {cloneOutput && <CloneProgress key={cloneOutput.startedAt} output={cloneOutput} onDismiss={dismissCloneOutput} />}
       <div className="workspace-deck">
         <Presence open={!visible.length} variant="pane" className="workspace-home">
           <section className="workspace-empty" aria-label="Start in a folder">
@@ -269,7 +298,6 @@ export function WorkspaceScreen() {
           <Grid layout={config.layout} width={width} maximized={maximized} split={config.split}
             sidebarHidden={config.sidebarHidden} hasError={!!error}
             onSplit={(key, value) => update((previous) => ({ ...previous, split: { ...previous.split, [key]: value } }))}
-            onReorder={reorderSession}
             items={groups.flat().flatMap((session) => {
               const repo = config.workspaces.find((item) => item.id === session.workspaceId)?.repositories.find((item) => item.id === session.repoId);
               if (!repo) return [];
@@ -284,6 +312,7 @@ export function WorkspaceScreen() {
                 visible={inView && (!maximized || maximized === session.id)} maximized={maximized === session.id} composer={composing === session.id}
                 onMoveEarlier={earlier ? () => reorderSession(session.id, earlier) : undefined}
                 onMoveLater={later ? () => reorderSession(session.id, later) : undefined}
+                onMoveTo={(target) => reorderSession(session.id, target)}
                 onFocus={() => focusSession(session.id)}
                 onMaximize={() => setMaximized((value) => value === session.id ? null : session.id)}
                 onClose={() => { void closeSession(session); }}
@@ -294,7 +323,15 @@ export function WorkspaceScreen() {
             })} />
         </div>
       </div>
+      {androidSession && <div ref={setAndroidToolsHost} className="android-tools-host" />}
     </main>
+    {androidSession && androidTarget && <AndroidPreview key={androidSession.id + ':' + androidSession.cwd}
+      id={androidSession.id} name={androidSession.name} projects={androidTarget.projects} toolsHost={androidToolsHost}
+      onResize={(width) => setAndroidWidth(Math.max(254, Math.min(840, window.innerWidth * 0.56, width)))}
+      onHide={() => {
+        setAndroidTarget(undefined);
+        document.getElementById('android-preview-toggle')?.focus();
+      }} />}
     <AgentPanel open={agentOpen} focusRequest={agentFocus} preferences={config.preferences}
       request={launches[COMARCHY_AGENT_ID]} live={states[COMARCHY_AGENT_ID]}
       onHide={() => {

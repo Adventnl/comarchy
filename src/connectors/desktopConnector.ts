@@ -6,6 +6,9 @@ import { ask, open, save } from '@tauri-apps/plugin-dialog';
 
 export const desktopConnector = {
   confirm: ask,
+  setKeepAwake: (enabled: boolean) => invoke<void>('set_keep_awake', { enabled }),
+  onKeepAwakeError: (receive: (message: string) => void) =>
+    listen<string>('keep-awake-error', ({ payload }) => receive(payload)),
   shutdownStatus: () => invoke<ShutdownStatus>('shutdown_status'),
   setShutdownWhenIdle: (enabled: boolean) => invoke<void>('set_shutdown_when_idle', { enabled }),
   onShutdownStatus: (receive: (status: ShutdownStatus) => void) =>
