@@ -4,7 +4,7 @@ Comarchy is a macOS workspace for up to six real Codex CLI or shell terminals. E
 
 ## Run on macOS
 
-Install Xcode Command Line Tools, Rust, Node.js 22.12 or newer, Git, and the Codex CLI. Sign in to Codex from Terminal before opening the workspace.
+Install Xcode Command Line Tools with the macOS 26 SDK or newer, Rust, Node.js 22.12 or newer, Git, and the Codex CLI. Sign in to Codex from Terminal before opening the workspace.
 
 Double-click `launch.command` in Finder or run `./launch.command`. It builds Comarchy when the local app sources change and opens the cached app on repeat launches. Run `./launch.command --install` to create **Comarchy Launcher** in your Applications folder. Drag that launcher to the Dock for one-click updates. If you move the checkout, run the install command again from the new location.
 
@@ -23,7 +23,8 @@ Build a local Mac application with `npm run tauri build`. Cargo places the app i
 - In **Output**, enter a command such as `npm run dev` to run it in the session’s checkout and follow stdout and stderr. Use **Stop** to end the program.
 - **Branches** shows local and fetched origin branches and their ahead and behind counts against the default branch. Fetch to update the comparison. Switching a running session asks before stopping its terminal.
 - **PR & Merge** requires an authenticated GitHub CLI and a GitHub.com `origin`. Confirm to commit all unignored changes, push the feature branch, and open and merge a pull request into the default branch. Codex writes the PR description. After GitHub confirms the merge, Comarchy deletes the merged branch locally and on origin if its tip still matches the PR. The checkout stays open at the merged branch’s last commit. If GitHub blocks a merge, resolve the requirements and retry to reuse the open PR.
-- Use **Compose** or **⌘⇧Enter** for multiline instructions. Use the native terminal for structured questions and approvals. **Prompt editor** invokes Codex’s Ctrl+G binding for `$VISUAL` or `$EDITOR`. Configure native bindings with `/keymap`.
+- Use **Compose** or **⌘⇧Enter** for multiline instructions. When a Codex question appears in the session, choose an option or enter your own answer when offered, then click **Send answer**. Use the terminal for approvals and for prompts shown there. **Prompt editor** invokes Codex’s Ctrl+G binding for `$VISUAL` or `$EDITOR`. Configure native bindings with `/keymap`.
+- On macOS 26 or later, click **Dictate** or press **⌘U** in the terminal to record. Use the same control to stop and insert an editable transcript. Press **Enter** when you’re ready to send it. Allow microphone access when prompted. The first use of a language may download an on-device speech model.
 - Use **History** in the toolbar to browse recent conversations across workspaces. Select repositories to filter the list or choose **By repository** to open one repository at a time. **Previous sessions** under a repository starts with that repository selected. Scroll for more conversations, or search, resume, and fork from the list. Closing a panel stops its terminal. Closing the window or quitting stops all terminals. These actions ask for confirmation when they would stop an active Codex prompt, including one waiting for input or approval.
 - Allow Comarchy notifications when macOS asks. Choose which session changes notify you in Settings.
 - Turn on **Shut down when idle** before leaving work unattended. On first use, allow Comarchy to control System Events if macOS asks. Comarchy keeps the Mac awake and waits across all its workspaces. Turns waiting for input or approval count as idle. When terminal work stops, a two-minute countdown appears next to the switch. Turn the switch off to cancel.
@@ -87,7 +88,7 @@ The default targets ignored artifacts such as `node_modules`, `target`, `build`,
 
 ## Codex compatibility
 
-The structured adapter was verified with Codex CLI 0.173.0. A private local App Server serves the authentic TUIs over Unix sockets. Comarchy associates each panel with the thread returned to its TUI. Terminal output is used only for display. New, resumed, and forked TUIs receive the selected checkout path. Comarchy saves trust for that path through Codex’s App Server.
+The structured adapter was verified with Codex CLI 0.174.0. Comarchy enables the question tool in Default mode for the Codex processes it starts. Structured questions appear above the workspace, including while another view is open. A private local App Server serves the authentic TUIs over Unix sockets. Comarchy associates each panel with the thread returned to its TUI. Terminal output is used only for display. New, resumed, and forked TUIs receive the selected checkout path. Comarchy saves trust for that path through Codex’s App Server.
 
 When the installed CLI cannot use the structured adapter, or a checkout has a custom environment, Comarchy opens the standalone TUI and shows **Unknown** for agent activity. Close confirmation relies on structured turn status. In standalone mode, use the terminal or its prompt editor. Use `codex resume` directly if the installed CLI also lacks the App Server history API.
 

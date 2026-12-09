@@ -161,6 +161,23 @@ pub(super) async fn codex_send(
 }
 
 #[tauri::command]
+pub(super) async fn codex_answer(
+    app: AppHandle,
+    id: String,
+    token: String,
+    answers: BTreeMap<String, String>,
+) -> Result<(), String> {
+    background(move || {
+        let running = app.state::<super::session_events::Running>();
+        let _input = running.input.read().unwrap();
+        super::power::allow_work(&app)?;
+        running.activity.fetch_add(1, Ordering::Relaxed);
+        app.state::<CodexManager>().answer(&id, token, answers)
+    })
+    .await
+}
+
+#[tauri::command]
 pub(super) async fn codex_history(
     app: AppHandle,
     cwds: Vec<String>,

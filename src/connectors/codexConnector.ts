@@ -9,6 +9,8 @@ export const codexConnector = {
     invoke<HistoryPage>('codex_history', { cwds, search, cursor }),
   inspect: (threadId: string) =>
     invoke<HistoryThread>('codex_inspect', { threadId }),
+  answer: (id: string, token: string, answers: Record<string, string>) =>
+    invoke<void>('codex_answer', { id, token, answers }),
   send: (id: string, text: string, expectedThreadId: string) =>
     invoke<void>('codex_send', { id, text, expectedThreadId }),
 };

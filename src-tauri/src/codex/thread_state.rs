@@ -1,3 +1,4 @@
+use super::question::PendingQuestion;
 use super::{has_saved_rollout, rollout_path, LiveState, Status};
 use serde_json::Value;
 use std::{collections::HashMap, path::PathBuf};
@@ -10,6 +11,7 @@ pub(super) struct ThreadState {
     pub(super) status: Status,
     pub(super) waiting: Option<Status>,
     pub(super) requests: HashMap<String, Status>,
+    pub(super) questions: Vec<PendingQuestion>,
     matches_checkout: bool,
     rollout: Option<PathBuf>,
 }
@@ -41,6 +43,13 @@ impl ThreadState {
             };
             return;
         }
+        self.questions
+            .retain(|question| self.requests.contains_key(&question.id.to_string()));
+        self.live.question_requests = self
+            .questions
+            .iter()
+            .map(|question| question.view.clone())
+            .collect();
         self.live.thread_id.clone_from(&self.thread_id);
         // Codex can announce a rollout path before writing the first turn.
         if self.live.saved_thread_id.is_none()
@@ -55,7 +64,11 @@ impl ThreadState {
             .any(|status| *status == Status::NeedsApproval)
         {
             Status::NeedsApproval
-        } else if !self.requests.is_empty() {
+        } else if self
+            .requests
+            .values()
+            .any(|status| *status == Status::NeedsInput)
+        {
             Status::NeedsInput
         } else {
             self.waiting.unwrap_or(self.status)
@@ -129,6 +142,11 @@ impl ThreadState {
             | "item/permissions/requestApproval" => {
                 self.record_request(message, Status::NeedsApproval)
             }
+            "item/tool/requestUserInput" | "tool/requestUserInput"
+                if params["isBlocking"] == false =>
+            {
+                self.record_request(message, Status::Working);
+            }
             "item/tool/requestUserInput"
             | "tool/requestUserInput"
             | "mcpServer/elicitation/request" => {
@@ -149,6 +167,42 @@ impl ThreadState {
             }
             _ => {}
         }
+    }
+
+    pub(super) fn capture_question(
+        &mut self,
+        message: &Value,
+        has_window: &super::HasWindow,
+    ) -> bool {
+        let params = &message["params"];
+        if !self.matches_checkout
+            || params["threadId"].as_str() != self.thread_id.as_deref()
+            || self
+                .turn_id
+                .as_deref()
+                .is_some_and(|id| params["turnId"] != id)
+            || !matches!(
+                message["method"].as_str(),
+                Some("item/tool/requestUserInput" | "tool/requestUserInput")
+            )
+        {
+            return false;
+        }
+        if self
+            .questions
+            .iter()
+            .any(|question| question.id == message["id"])
+        {
+            return true;
+        }
+        if !has_window() {
+            return false;
+        }
+        let Some(question) = PendingQuestion::read(message) else {
+            return false;
+        };
+        self.questions.push(question);
+        true
     }
 
     fn record_request(&mut self, message: &Value, status: Status) {

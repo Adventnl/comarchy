@@ -67,13 +67,15 @@ pub(crate) fn system_tool(name: &str) -> std::process::Command {
     #[cfg(target_os = "macos")]
     {
         // Rust can use posix_spawn with an absolute executable and a child PATH override.
-        if let Some(program) = env::split_paths(gui_path())
+        let program = env::split_paths(gui_path())
             .map(|directory| directory.join(name))
             .find(|path| executable(path))
-        {
-            return std::process::Command::new(program);
-        }
+            .unwrap_or_else(|| PathBuf::from(name));
+        let mut command = std::process::Command::new(program);
+        command.envs(super::proxy::environment(|_| false));
+        command
     }
+    #[cfg(not(target_os = "macos"))]
     std::process::Command::new(name)
 }
 

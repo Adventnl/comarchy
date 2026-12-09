@@ -1,5 +1,7 @@
 pub(crate) mod launch_env;
 pub(crate) mod process;
+#[cfg(target_os = "macos")]
+pub(crate) mod proxy;
 
 pub(crate) async fn background<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, String> + Send + 'static,

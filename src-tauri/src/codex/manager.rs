@@ -1,17 +1,18 @@
 use super::{
     has_saved_rollout,
     protocol::{connect_rpc, rpc},
+    question::Submission,
     relay::{interrupt, run_relay, Relay, Route},
     rollout_path,
     server::Server,
     thread_state::ThreadState,
     unattended::guide,
-    HistoryPage, HistoryThread, Observe, Status,
+    HasWindow, HistoryPage, HistoryThread, Observe, Status,
 };
 use futures_util::future::join_all;
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     ffi::OsString,
     path::{Path, PathBuf},
     sync::{
@@ -19,7 +20,10 @@ use std::{
         Arc, Mutex,
     },
 };
-use tokio::net::UnixListener;
+use tokio::{
+    net::UnixListener,
+    sync::{mpsc, oneshot},
+};
 
 #[derive(Default)]
 pub struct CodexManager {
@@ -59,6 +63,7 @@ impl CodexManager {
         cwd: &Path,
         instructions: Option<String>,
         emit: Observe,
+        has_window: HasWindow,
     ) -> Result<String, String> {
         let checkout = cwd.canonicalize().map_err(|error| error.to_string())?;
         self.with_server(executable, |server| {
@@ -74,15 +79,17 @@ impl CodexManager {
                 model: Mutex::new(ThreadState::default()),
                 sending: Mutex::new(()),
                 emit,
+                has_window,
                 unattended: Arc::clone(&self.unattended),
             });
             let listener = tauri::async_runtime::block_on(async {
                 UnixListener::bind(&path).map_err(|error| error.to_string())
             })?;
             let handle = Arc::clone(&route);
+            let (answers, submissions) = mpsc::channel(8);
             let task = tauri::async_runtime::spawn(async move {
                 let _directory = directory;
-                if let Err(error) = run_relay(listener, Arc::clone(&handle)).await {
+                if let Err(error) = run_relay(listener, Arc::clone(&handle), submissions).await {
                     handle
                         .update(|model| {
                             model.status = Status::Disconnected;
@@ -93,10 +100,14 @@ impl CodexManager {
                         .await;
                 }
             });
-            self.routes
-                .lock()
-                .unwrap()
-                .insert(id.to_owned(), Relay { route, task });
+            self.routes.lock().unwrap().insert(
+                id.to_owned(),
+                Relay {
+                    route,
+                    task,
+                    answers,
+                },
+            );
             Ok(format!("unix://{}", path.display()))
         })
     }
@@ -199,6 +210,36 @@ impl CodexManager {
             };
             rpc(&mut connection, method, params).await.map(|_| ())
         })
+    }
+
+    pub fn answer(
+        &self,
+        id: &str,
+        token: String,
+        answers: BTreeMap<String, String>,
+    ) -> Result<(), String> {
+        let sender = self
+            .routes
+            .lock()
+            .unwrap()
+            .get(id)
+            .map(|relay| relay.answers.clone())
+            .ok_or("This Codex session has closed.")?;
+        let (reply, result) = oneshot::channel();
+        sender
+            .try_send(Submission {
+                token,
+                answers,
+                reply,
+            })
+            .map_err(|error| match error {
+                mpsc::error::TrySendError::Full(_) => {
+                    "Codex is busy. Try sending your answer again."
+                }
+                mpsc::error::TrySendError::Closed(_) => "This Codex session has closed.",
+            })?;
+        tauri::async_runtime::block_on(result)
+            .map_err(|_| "This Codex session has closed.".to_owned())?
     }
 
     pub fn history(

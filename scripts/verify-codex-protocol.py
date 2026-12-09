@@ -86,6 +86,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                 "call_id": "fixture-question", "name": "request_user_input",
                 "arguments": json.dumps({"questions": [{
                     "id": "choice", "header": "Choice", "question": "Choose an option for the probe.",
+                    "isOther": True,
                     "options": [
                         {"label": "First", "description": "Use the first option."},
                         {"label": "Second", "description": "Use the second option."},
@@ -137,6 +138,7 @@ wire_api = "responses"
 requires_openai_auth = false
 supports_websockets = false
 [features]
+default_mode_request_user_input = true
 plugins = false
 remote_plugin = false
 {trusted}
@@ -159,6 +161,7 @@ class Terminal:
         self.output = bytearray()
         self.thread = None
         self.settings = None
+        self.answer_question = None
 
     async def relay(self, tui):
         async with unix_connect(str(self.upstream), proxy=None) as server:
@@ -180,7 +183,11 @@ class Terminal:
                             self.thread = thread
                             self.settings = message["result"]
                     self.events.append(("received", message))
-                    await tui.send(frame)
+                    if self.answer_question and message.get("method") == "item/tool/requestUserInput":
+                        answers = self.answer_question(message["params"])
+                        await server.send(json.dumps({"id": message["id"], "result": {"answers": answers}}))
+                    else:
+                        await tui.send(frame)
 
             tasks = [asyncio.create_task(send()), asyncio.create_task(receive())]
             await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
@@ -379,6 +386,7 @@ async def run(base, port):
             check(saved["thread"]["id"] == thread_id and pathlib.Path(saved["thread"]["path"]).is_file(),
                   "A conversation with turns did not have a saved rollout")
         await verify_question(observer, alpha, bravo, a_id)
+        await verify_visual_question(observer, bravo, b_id)
         await verify_approval(observer, alpha, bravo, a_id)
 
     async with app_server(socket, env):
@@ -425,6 +433,36 @@ async def verify_question(observer, alpha, bravo, thread_id):
           f"Arrow Down and Enter did not deliver exactly one selected answer: {answers}")
 
 
+async def verify_visual_question(observer, terminal, thread_id):
+    expected = {"choice": {"answers": ["Custom answer 日本語"]}}
+
+    def answer(params):
+        check(params.get("isBlocking") is False, "Codex did not send a queued question")
+        check(params["questions"][0].get("isOther"), "Codex did not expose the custom answer option")
+        return expected
+
+    terminal.answer_question = answer
+    start = await rpc(observer, "turn/start", {
+        "threadId": thread_id, "input": [{"type": "text", "text": QUESTION}],
+        "collaborationMode": {"mode": "default", "settings": {"model": "gpt-5.4"}},
+    })
+    turn_id = start["turn"]["id"]
+    await wait_for(lambda: any(
+        direction == "received" and message.get("method") == "turn/completed"
+        and message["params"]["turn"]["id"] == turn_id
+        and message["params"]["turn"]["status"] == "completed"
+        for direction, message in terminal.events
+    ), "The direct answer did not complete the turn")
+    check(any(
+        json.loads(item["output"]) == {"answers": expected}
+        for request in Fixture.requests for item in request["input"]
+        if item.get("type") == "function_call_output" and item.get("call_id") == "fixture-question"
+    ), "Codex did not deliver the custom answer to the model")
+    check(b"Choose an option for the probe." not in terminal.output,
+          "The terminal opened a duplicate prompt")
+    terminal.answer_question = None
+
+
 async def verify_approval(observer, alpha, bravo, thread_id):
     start = await rpc(observer, "turn/start", {
         "threadId": thread_id, "input": [{"type": "text", "text": APPROVAL}],
@@ -461,7 +499,7 @@ def main():
         service.shutdown()
         service.server_close()
     print("Verified Full Access and checkout trust, two independent Codex TUIs, status and turn routing, composer and steering, "
-          "multiline Unicode PTY paste, structured answers and approval interruption, "
+          "multiline Unicode PTY paste, terminal and direct structured answers, approval interruption, "
           "saved history, resume after restart, and fork.")
 
 

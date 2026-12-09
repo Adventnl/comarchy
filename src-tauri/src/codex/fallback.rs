@@ -1,4 +1,4 @@
-use super::{HistoryPage, HistoryThread, Observe};
+use super::{HasWindow, HistoryPage, HistoryThread, Observe};
 use std::{
     collections::HashMap,
     ffi::OsString,
@@ -18,6 +18,7 @@ impl CodexManager {
         _: &Path,
         _: Option<String>,
         _: Observe,
+        _: HasWindow,
     ) -> Result<String, String> {
         Err("Structured Codex control is unavailable on this platform.".into())
     }
@@ -39,6 +40,15 @@ impl CodexManager {
 
     pub fn send(&self, _: &str, _: &str, _: &str) -> Result<(), String> {
         Err("Use the terminal to send an instruction.".into())
+    }
+
+    pub fn answer(
+        &self,
+        _: &str,
+        _: String,
+        _: std::collections::BTreeMap<String, String>,
+    ) -> Result<(), String> {
+        Err("Answer in the terminal.".into())
     }
 
     pub fn history(

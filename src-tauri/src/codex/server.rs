@@ -42,7 +42,12 @@ fn supervise_server(executable: &Path, socket: &Path) -> io::Result<ExitStatus> 
         let _ = parent_events.send(SupervisorEvent::ParentClosed);
     })?;
     let mut child = Command::new(executable)
-        .args(["app-server", "--listen"])
+        .args([
+            "--config",
+            super::DEFAULT_MODE_QUESTIONS,
+            "app-server",
+            "--listen",
+        ])
         .arg(format!("unix://{}", socket.display()))
         .stdin(Stdio::null())
         .process_group(0)
@@ -112,6 +117,10 @@ impl Server {
         if let Some(cwd) = cwd {
             command.current_dir(cwd);
         }
+        #[cfg(target_os = "macos")]
+        command.envs(crate::platform::proxy::environment(|name| {
+            environment.contains_key(std::ffi::OsStr::new(name))
+        }));
         let child = command
             .arg(SUPERVISOR_MODE)
             .arg(executable)

@@ -134,6 +134,6 @@ export function useSessionPanel({ session, request, live, visible, plainFolder, 
 
   return { tab, setTab, branch, error, readyKey, status, displayStatus, thread, resumeThread, checkingResume, launchKey, connect, write, resize, report, start, isStopped, hasFailed, processLabel, editor, chooseComposer,
     send: (text: string, threadId: string) => codexConnector.send(id, text, threadId),
-    clipboard: { read: desktopConnector.readClipboard, write: desktopConnector.writeClipboard },
+    clipboard: { hasImage: desktopConnector.clipboardHasImage, read: desktopConnector.readClipboard, write: desktopConnector.writeClipboard },
   };
 }

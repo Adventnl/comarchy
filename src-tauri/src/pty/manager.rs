@@ -34,6 +34,12 @@ impl Launch {
         for (name, value) in gui_editor() {
             command.env(name, value);
         }
+        #[cfg(target_os = "macos")]
+        for (name, value) in crate::platform::proxy::environment(|name| {
+            self.env.contains_key(std::ffi::OsStr::new(name))
+        }) {
+            command.env(name, value);
+        }
         for (name, value) in self.env {
             command.env(name, value);
         }

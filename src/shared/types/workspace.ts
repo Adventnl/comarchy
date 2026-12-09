@@ -74,6 +74,17 @@ export type SessionStatus =
   | 'working' | 'needsApproval' | 'needsInput' | 'finished'
   | 'idle' | 'error' | 'disconnected' | 'unknown';
 
+export interface CodexQuestionRequest {
+  token: string;
+  questions: {
+    id: string;
+    question: string;
+    isOther: boolean;
+    isSecret: boolean;
+    options: { label: string; description: string }[] | null;
+  }[];
+}
+
 export interface LiveState {
   status: SessionStatus;
   threadId: string | null;
@@ -81,6 +92,7 @@ export interface LiveState {
   turnId: string | null;
   message: string | null;
   canCompose: boolean;
+  questionRequests?: CodexQuestionRequest[];
   running?: boolean;
 }
 

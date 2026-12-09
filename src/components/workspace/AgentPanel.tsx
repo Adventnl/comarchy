@@ -1,6 +1,10 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useRef } from 'react';
 import { LoaderCircle, Play, Square, X } from 'lucide-react';
 import { useAgentPanel } from '../../hooks/useAgentPanel';
+import { CodexQuestions } from '../session/CodexQuestions';
+import { COMARCHY_AGENT_ID } from '../../shared/types/workspace';
+import { TerminalDictate } from '../session/TerminalDictate';
+import type { TerminalHandle } from '../session/Terminal';
 import type { LaunchRequest, LiveState, Preferences } from '../../shared/types/workspace';
 
 const Terminal = lazy(() => import('../session/Terminal').then((module) => ({ default: module.Terminal })));
@@ -17,8 +21,12 @@ interface AgentPanelProps {
 }
 
 export function AgentPanel({ open, focusRequest, preferences, request, live, onHide, onStart, onLaunchSettled }: AgentPanelProps) {
+  const terminal = useRef<TerminalHandle>(null);
   const panel = useAgentPanel(open, request, live, onStart, onLaunchSettled);
   const error = panel.error || (live?.status === 'error' || live?.status === 'disconnected' ? live.message : null);
+
+  const question = panel.active && !error ? live?.questionRequests?.[0] : undefined;
+  const dictationAvailable = /Mac/.test(navigator.platform) && panel.active && !panel.starting && !error;
 
   return <aside id="comarchy-agent-panel" className="agent-panel" aria-labelledby="agent-panel-title" inert={!open}>
     <header className="agent-panel-header">
@@ -36,10 +44,15 @@ export function AgentPanel({ open, focusRequest, preferences, request, live, onH
     </p>}
     {request && <div className="agent-terminal">
       <Suspense fallback={null}>
-        <Terminal key={request.key} visible={open} focusRequest={focusRequest}
+        <Terminal ref={terminal} key={request.key} codex visible={open} focusRequest={focusRequest}
           clipboard={panel.clipboard} connect={panel.connect} write={panel.write} resize={panel.resize}
           onError={panel.report} optionIsMeta={preferences.optionIsMeta} multilineKey={preferences.multilineKey} />
       </Suspense>
+      {question && <CodexQuestions key={question.token} id={COMARCHY_AGENT_ID} request={question}
+        onAnswered={() => terminal.current?.focus()} />}
+    </div>}
+    {open && dictationAvailable && !question && <div className="terminal-footer">
+      <TerminalDictate key={request?.key} terminal={terminal} />
     </div>}
     {request && !panel.active && !error && <p className="agent-message" role="status">Agent stopped</p>}
   </aside>;

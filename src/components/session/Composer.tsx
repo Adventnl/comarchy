@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useContext, useEffect, useRef, useState, type FormEvent } from "react";
+import { PresenceOpen } from "../motion/Presence";
 import "../../shared/styles/composer.css";
 
 interface ComposerProps {
@@ -6,6 +7,8 @@ interface ComposerProps {
   threadId: string | null;
   canCompose: boolean;
   visible: boolean;
+  copyOnly: boolean;
+  copy: (text: string) => Promise<void>;
   send: (text: string, threadId: string) => Promise<void>;
   onClose: () => void;
 }
@@ -15,29 +18,38 @@ export function Composer({
   threadId,
   canCompose,
   visible,
+  copyOnly,
+  copy,
   send,
   onClose,
 }: ComposerProps) {
+  const open = useContext(PresenceOpen);
   const threadAtOpen = useRef(threadId).current;
   const [text, setText] = useState("");
   const [error, setError] = useState<string>();
+  const [copied, setCopied] = useState(false);
   const [sending, setSending] = useState(false);
   const submitting = useRef(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const switched = threadId !== threadAtOpen;
-  const ready = canCompose && threadId && !switched && !sending;
+  const ready = !switched && !sending && (copyOnly || (canCompose && threadId));
 
-  useEffect(() => { if (visible) input.current?.focus(); }, [visible]);
+  useEffect(() => { if (visible && open) input.current?.focus(); }, [visible, open]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!ready || !threadId || !text.trim() || submitting.current) return;
+    if (!ready || !text.trim() || submitting.current) return;
     submitting.current = true;
     setSending(true);
     setError(undefined);
     try {
-      await send(text, threadId);
-      onClose();
+      if (copyOnly) {
+        await copy(text);
+        if (input.current?.value === text) setCopied(true);
+      } else if (threadId) {
+        await send(text, threadId);
+        onClose();
+      }
     } catch (failure) {
       setError(String(failure));
     } finally {
@@ -73,21 +85,20 @@ export function Composer({
           autoCorrect="off"
           spellCheck={false}
           value={text}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => { setCopied(false); setText(event.target.value); }}
           placeholder="Write an instruction"
         />
       </label>
+      {error && <div className="terminal-composer-error" role="alert">{error}</div>}
       <div className="terminal-composer-actions">
-        {error ? (
-          <span className="terminal-composer-error" role="alert">{error}</span>
-        ) : switched ? (
-          <span>The conversation changed. Reopen the composer.</span>
-        ) : !canCompose ? (
-          <span>Continue in the terminal.</span>
-        ) : null}
+        <span role="status">
+          {switched ? "The conversation changed. Reopen the composer."
+            : copied ? "Copied. Paste into the terminal."
+            : !canCompose && !copyOnly ? "Continue in the terminal." : ""}
+        </span>
         <button type="button" onClick={onClose}>Close</button>
         <button type="submit" disabled={!ready || !text.trim()}>
-          {sending ? "Sending…" : "Send"}
+          {copyOnly ? "Copy prompt" : sending ? "Sending…" : "Send"}
         </button>
       </div>
     </form>

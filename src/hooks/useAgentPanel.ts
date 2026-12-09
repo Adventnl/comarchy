@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { codexConnector } from '../connectors/codexConnector';
 import { desktopConnector } from '../connectors/desktopConnector';
 import { terminalConnector } from '../connectors/terminalConnector';
 import { COMARCHY_AGENT_ID, type LaunchRequest, type LiveState } from '../shared/types/workspace';
@@ -47,7 +48,8 @@ export function useAgentPanel(open: boolean, request: LaunchRequest | undefined,
   return {
     active, busy, error, starting: active && ready !== request?.key, stop, connect,
     report: setError,
-    clipboard: { read: desktopConnector.readClipboard, write: desktopConnector.writeClipboard },
+    send: (text: string, threadId: string) => codexConnector.send(COMARCHY_AGENT_ID, text, threadId),
+    clipboard: { hasImage: desktopConnector.clipboardHasImage, read: desktopConnector.readClipboard, write: desktopConnector.writeClipboard },
     write: (data: string) => active && request ? terminalConnector.write(request.key, data) : Promise.resolve(),
     resize: (rows: number, cols: number) => active && request ? terminalConnector.resize(request.key, rows, cols) : Promise.resolve(),
   };

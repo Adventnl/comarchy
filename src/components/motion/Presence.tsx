@@ -44,8 +44,8 @@ export function Presence({ open, variant, children, className, elementRef, ...pr
   const content = open ? children : previousContent.current;
   return <div {...props} ref={attach} inert={!open && variant !== 'dialog'}
     className={['motion-' + variant, className].filter(Boolean).join(' ')}>
-    {variant === 'dialog' ? <PresenceOpen.Provider value={open}>{content}</PresenceOpen.Provider>
-      : variant === 'fold' || variant === 'pane' ? <div className="motion-content">{content}</div>
-      : content}
+    <PresenceOpen.Provider value={open}>
+      {variant === 'fold' || variant === 'pane' ? <div className="motion-content">{content}</div> : content}
+    </PresenceOpen.Provider>
   </div>;
 }

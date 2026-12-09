@@ -2,12 +2,16 @@ mod types;
 pub(crate) use types::{HistoryPage, HistoryThread, LiveState, Status};
 
 use std::sync::Arc;
+pub(crate) const DEFAULT_MODE_QUESTIONS: &str = "features.default_mode_request_user_input=true";
 type Observe = Arc<dyn Fn(LiveState) + Send + Sync>;
+type HasWindow = Arc<dyn Fn() -> bool + Send + Sync>;
 
 #[cfg(unix)]
 mod manager;
 #[cfg(unix)]
 mod protocol;
+#[cfg(unix)]
+mod question;
 #[cfg(unix)]
 mod relay;
 #[cfg(unix)]

@@ -220,6 +220,7 @@ pub(super) fn terminal_exit(
             turn_id,
             message,
             can_compose: false,
+            question_requests: Vec::new(),
         },
         false,
     );

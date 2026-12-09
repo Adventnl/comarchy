@@ -433,6 +433,8 @@ fn configure_codex(
         "--ask-for-approval".into(),
         "never".into(),
         "--config".into(),
+        crate::codex::DEFAULT_MODE_QUESTIONS.into(),
+        "--config".into(),
         format!(
             "projects.{}.trust_level=\"trusted\"",
             serde_json::json!(launch.cwd)
@@ -441,6 +443,7 @@ fn configure_codex(
     ]);
     let route = if preferences.structured && launch.env.is_empty() {
         let handle = app.clone();
+        let window_handle = app.clone();
         let event_id = id.to_owned();
         let event_token = token.to_owned();
         app.state::<CodexManager>().open(
@@ -449,6 +452,7 @@ fn configure_codex(
             &launch.cwd,
             instructions.clone(),
             Arc::new(move |state| publish(&handle, &event_id, &event_token, state, true)),
+            Arc::new(move || window_handle.get_webview_window("main").is_some()),
         )
     } else {
         Err(if launch.env.is_empty() {

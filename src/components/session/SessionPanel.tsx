@@ -2,7 +2,10 @@ import { useSessionPanel } from '../../hooks/useSessionPanel';
 import { lazy, Suspense, useLayoutEffect, useRef, useState } from 'react';
 import { CircleHelp, Expand, FolderTree, GitBranch, GitFork, GripVertical, List, Maximize2, Minimize2, Pencil, Play, SquareTerminal, X } from 'lucide-react';
 import { Branches } from '../checkout/Branches';
+import { CodexQuestions } from './CodexQuestions';
 import { Composer } from './Composer';
+import { TerminalDictate } from './TerminalDictate';
+import type { TerminalHandle } from './Terminal';
 import { Explorer } from '../checkout/Explorer';
 import { Output } from './Output';
 import { SourceControl } from '../checkout/SourceControl';
@@ -50,6 +53,7 @@ export function SessionPanel({ session, repo, request, live, preferences, termin
   const moveButton = useRef<HTMLButtonElement>(null);
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const dragged = useRef(false);
+  const terminal = useRef<TerminalHandle>(null);
   const composing = composer;
   const id = session.id;
   const tabButtons = useRef<Array<HTMLButtonElement | null>>([]);
@@ -57,6 +61,13 @@ export function SessionPanel({ session, repo, request, live, preferences, termin
   const composerTransition = useRef<HTMLDivElement>(null);
   const { tab, setTab, branch, error, readyKey, status, displayStatus, thread, resumeThread, checkingResume, launchKey, connect, write, resize, report, start, isStopped, hasFailed, processLabel, editor, chooseComposer, send, clipboard } =
     useSessionPanel({ session, request, live, visible, plainFolder: repo.plainFolder, terminalFocus, requestedView, composing, codexPath: preferences.codexPath, onLaunch, onLaunchSettled, onComposer });
+
+  const codex = request?.mode === 'codex';
+  const question = codex && !isStopped && !hasFailed ? live?.questionRequests?.[0] : undefined;
+  const copyOnly = !!request && readyKey === launchKey && !isStopped && !hasFailed
+    && (request.mode === 'shell' || (codex && status === 'unknown' && !thread));
+  const dictationAvailable = /Mac/.test(navigator.platform) && !!request && readyKey === launchKey
+    && !isStopped && !hasFailed && (codex || request.mode === 'shell');
 
   const availableTabs = repo.plainFolder ? tabs.filter(({ title }) => title !== 'Source Control' && title !== 'Branches') : tabs;
   const [explorerOpened, setExplorerOpened] = useState(false);
@@ -179,10 +190,12 @@ export function SessionPanel({ session, repo, request, live, preferences, termin
       <div className="session-view" data-direction={slide.direction} id={id + '-view-0'} role="tabpanel" aria-labelledby={id + '-tab-0'} hidden={tab !== 'Terminal'}>
         {request && <div className="terminal-area">
           <Suspense fallback={null}>
-            <Terminal key={launchKey} connect={connect} write={write} resize={resize} clipboard={clipboard}
+            <Terminal ref={terminal} key={launchKey} codex={codex} connect={connect} write={write} resize={resize} clipboard={clipboard}
               visible={visible && tab === 'Terminal'} focusRequest={!composing ? terminalFocus : undefined} resizeTransition={composerTransition}
               optionIsMeta={preferences.optionIsMeta} multilineKey={request.mode === 'codex' ? preferences.multilineKey : 'native'} onError={report} />
           </Suspense>
+          {question && <CodexQuestions key={question.token} id={id} request={question}
+            onAnswered={() => terminal.current?.focus()} />}
         </div>}
         {(isStopped || hasFailed) && <div className={'launch-strip' + (!request ? ' launch-empty' : '')}>
           {hasFailed
@@ -195,17 +208,20 @@ export function SessionPanel({ session, repo, request, live, preferences, termin
             {repo.settings.setupProgram && <button onClick={() => start('setup')}>Run setup</button>}
           </>}
         </div>}
-        {request?.mode === 'codex' && !isStopped && !hasFailed && (
-          live?.status === 'needsApproval' || live?.status === 'needsInput'
-            ? <div className="terminal-footer attention"><CircleHelp /> {live.status === 'needsApproval' ? 'Review in the terminal' : 'Answer in the terminal'}</div>
+        {!isStopped && !hasFailed && (codex || dictationAvailable) && (
+          codex && (status === 'needsApproval' || status === 'needsInput')
+            ? (!question || status === 'needsApproval') && <div className="terminal-footer attention"><CircleHelp /> {status === 'needsApproval' ? 'Review in the terminal' : 'Answer in the terminal'}</div>
             : <div className="terminal-footer">
-              {live?.canCompose && <button onClick={chooseComposer} title="Compose (⌘⇧Enter)"><Pencil /> Compose</button>}
-              <button onClick={editor} title="Open the Codex prompt editor (Ctrl+G)" disabled={readyKey !== launchKey}><Expand /> Prompt editor</button>
+              {dictationAvailable && visible && tab === 'Terminal' && !composing && <TerminalDictate key={launchKey} terminal={terminal} />}
+              {codex && <span className="terminal-footer-spacer" />}
+              {codex && live?.canCompose && <button onClick={chooseComposer} title="Compose (⌘⇧Enter)"><Pencil /> Compose</button>}
+              {codex && <button onClick={editor} title="Open the Codex prompt editor (Ctrl+G)" disabled={readyKey !== launchKey}><Expand /> Prompt editor</button>}
             </div>
         )}
         <Presence open={composing} variant="fold" className="composer-presence" elementRef={composerTransition}>
-          <Composer sessionName={session.name} threadId={thread} canCompose={!!live?.canCompose} visible={composing && visible && tab === 'Terminal'}
-            send={send} onClose={onComposer} />
+          <Composer key={launchKey} sessionName={session.name} threadId={thread} canCompose={!!live?.canCompose && !isStopped && !hasFailed}
+            visible={composing && visible && tab === 'Terminal'}
+            copyOnly={copyOnly} copy={clipboard.write} send={send} onClose={onComposer} />
         </Presence>
       </div>
       <div className="session-view" id={id + '-view-1'} role="tabpanel" aria-labelledby={id + '-tab-1'} hidden={tab !== 'Explorer'}>

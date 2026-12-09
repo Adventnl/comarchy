@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal as Xterm } from '@xterm/xterm';
@@ -7,8 +7,15 @@ import '@xterm/xterm/css/xterm.css';
 import type { Preferences } from '../../shared/types/workspace';
 import { terminalTheme } from '../../shared/styles/terminalTheme';
 
+export interface TerminalHandle {
+  insertDraft(text: string): void;
+  focus(): void;
+}
+
 interface TerminalProps {
-  clipboard: { read: () => Promise<string>; write: (text: string) => Promise<void> };
+  ref?: RefObject<TerminalHandle | null>;
+  codex?: boolean;
+  clipboard: { hasImage?: () => Promise<boolean>; read: () => Promise<string>; write: (text: string) => Promise<void> };
   connect(rows: number, cols: number, onData: (data: ArrayBuffer) => void): Promise<void>;
   write(data: string): Promise<void>;
   resize(rows: number, cols: number): Promise<void>;
@@ -26,6 +33,16 @@ export function Terminal(props: TerminalProps) {
   const terminal = useRef<Xterm | null>(null);
   const lastFocus = useRef<number | undefined>(undefined);
   const current = useRef(props);
+  const draftWriter = useRef<TerminalHandle['insertDraft']>(null);
+
+  useImperativeHandle(props.ref, () => ({
+    insertDraft(text) {
+      draftWriter.current?.(text);
+    },
+    focus() {
+      if (current.current.visible && document.hasFocus()) terminal.current?.focus();
+    },
+  }), []);
 
   useLayoutEffect(() => {
     current.current = props;
@@ -132,6 +149,22 @@ export function Terminal(props: TerminalProps) {
       }).catch(report);
     };
 
+    const encodePaste = (text: string) => {
+      if (!text) return '';
+      pasteData = '';
+      try {
+        xterm.paste(text);
+        return pasteData;
+      } finally {
+        pasteData = undefined;
+      }
+    };
+
+    draftWriter.current = (text) => {
+      if (xterm.options.disableStdin) return;
+      write(() => Promise.resolve(encodePaste(text.replace(/[\x00-\x1f\x7f]+/g, ' '))));
+    };
+
     xterm.onData((input) => {
       if (pasteData === undefined) write(input);
       else pasteData += input;
@@ -148,19 +181,21 @@ export function Terminal(props: TerminalProps) {
         void current.current.clipboard.write(xterm.getSelection()).catch(report);
         return false;
       }
+      const imageShortcut = isMac && current.current.codex && event.metaKey && event.ctrlKey && !event.altKey && !event.shiftKey;
+      if (key === 'v' && imageShortcut) {
+        event.preventDefault();
+        write('\x16');
+        return false;
+      }
       if (clipboard && key === 'v') {
         event.preventDefault();
         write(async () => {
-          const text = await current.current.clipboard.read();
+          const { codex, clipboard } = current.current;
+          if (isMac && codex && await clipboard.hasImage?.()) return '\x16';
+          const text = await clipboard.read();
           if (disposed || !text) return '';
           // Reserve this position in the input stream before reading the clipboard.
-          pasteData = '';
-          try {
-            xterm.paste(text);
-            return pasteData;
-          } finally {
-            pasteData = undefined;
-          }
+          return encodePaste(text);
         });
         return false;
       }
@@ -183,6 +218,7 @@ export function Terminal(props: TerminalProps) {
       disposed = true;
       cancelAnimationFrame(frame);
       observer.disconnect();
+      draftWriter.current = null;
       terminal.current = null;
       xterm.dispose();
     };

@@ -15,6 +15,10 @@ export const desktopConnector = {
     listen<ShutdownStatus>('shutdown-status', ({ payload }) => receive(payload)),
   choose: open,
   chooseSavePath: save,
+  startDictation: (token: string) => invoke<void>('start_dictation', { token }),
+  stopDictation: (token: string) => invoke<string>('stop_dictation', { token }),
+  cancelDictation: (token: string) => invoke<void>('cancel_dictation', { token }),
+  clipboardHasImage: () => invoke<boolean>("clipboard_has_image"),
   readClipboard: readText,
   writeClipboard: writeText,
 };

@@ -37,6 +37,7 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 6px;
   font-size: 11px;
 }
@@ -46,6 +47,7 @@
   color: #a8aab1;
 }
 
-.terminal-composer-actions .terminal-composer-error {
+.terminal-composer-error {
   color: #e99494;
+  font-size: 11px;
 }

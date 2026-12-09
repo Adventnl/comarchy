@@ -40,6 +40,32 @@ pub struct LiveState {
     pub turn_id: Option<String>,
     pub message: Option<String>,
     pub can_compose: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub question_requests: Vec<QuestionRequest>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct QuestionRequest {
+    pub token: String,
+    pub questions: Vec<Question>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Question {
+    pub id: String,
+    pub question: String,
+    #[serde(default)]
+    pub is_other: bool,
+    #[serde(default)]
+    pub is_secret: bool,
+    pub options: Option<Vec<QuestionOption>>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct QuestionOption {
+    pub label: String,
+    pub description: String,
 }
 
 #[derive(Deserialize, Serialize)]

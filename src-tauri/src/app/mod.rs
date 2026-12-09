@@ -8,6 +8,7 @@ mod lifecycle;
 mod power;
 mod program_output;
 mod session_events;
+mod terminal_input;
 mod terminal_launch;
 mod terminal_output;
 mod terminals;
@@ -85,7 +86,12 @@ pub(crate) fn run(show: bool, #[cfg(unix)] listener: crate::cli::Listener) -> ta
             android_preview::take_android_request,
             android_preview::android_preview_input,
             android_preview::stop_android_preview,
+            terminal_input::start_dictation,
+            terminal_input::stop_dictation,
+            terminal_input::cancel_dictation,
+            terminal_input::clipboard_has_image,
             commands::codex_send,
+            commands::codex_answer,
             commands::codex_history,
             terminal_launch::codex_can_resume,
             commands::codex_inspect,
