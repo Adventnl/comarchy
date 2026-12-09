@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { ChevronRight, Ellipsis, FolderClosed, FolderGit2, FolderMinus, FolderPlus, GitBranch, GitFork, History, ListChecks, Plus, Settings, Trash2, X } from 'lucide-react';
+import { SessionTabs } from '../../components/workspace/SessionTabs';
+import { WorkspaceBrowser } from '../../components/workspace/WorkspaceBrowser';
 import { Grid, terminalRows } from '../../components/workspace/SessionGrid';
 import { FolderActions } from '../../components/workspace/FolderActions';
 import { CloneProgress } from '../../components/workspace/CloneProgress';
@@ -14,6 +16,7 @@ import { HistoryDialog } from '../../components/session/HistoryDialog';
 import { statusLabel } from '../../shared/utils/workspace';
 import { fileName } from '../../shared/utils/files';
 import { COMARCHY_AGENT_ID } from '../../shared/types/workspace';
+import { useBrowserRequests } from '../../hooks/useWorkspaceBrowser';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { useAndroidProjects, useAndroidRequest } from '../../hooks/useAndroidPreview';
 import type { AndroidProject } from '../../shared/types/androidPreview';
@@ -26,6 +29,14 @@ export function WorkspaceScreen() {
   const [repoSelection, setRepoSelection] = useState<{ workspaceId: string; ids: string[]; anchor?: string; active: boolean }>();
   const [collapsedWorkspace, setCollapsedWorkspace] = useState<string>();
   const [cleanup, setCleanup] = useState<{ workspaceId: string; ids: string[] }>();
+  const [openBrowsers, setOpenBrowsers] = useState<ReadonlySet<string>>(() => new Set());
+  const browserId = selected?.id ?? '';
+  const openBrowserRequests = useCallback((ids: string[]) => {
+    setAgentOpen(false);
+    setAndroidTarget(undefined);
+    setOpenBrowsers((previous) => new Set([...previous, ...ids]));
+  }, []);
+  useBrowserRequests(hasNativeTitlebarOverlay, openBrowserRequests);
   const [agentOpen, setAgentOpen] = useState(false);
   const [agentFocus, setAgentFocus] = useState(0);
   const [androidTarget, setAndroidTarget] = useState<{ id: string; cwd: string; projects: AndroidProject[] }>();
@@ -42,6 +53,15 @@ export function WorkspaceScreen() {
   }, [requestedSession, requestedProjects, setAndroidRequest]);
   const androidProjects = useAndroidProjects(selected?.id, selected?.cwd);
   const androidSession = visible.find((session) => session.id === androidTarget?.id && session.cwd === androidTarget.cwd);
+  const browserOpen = openBrowsers.has(browserId) && !agentOpen && !androidSession;
+  useEffect(() => {
+    if (!config) return;
+    const ids = new Set(config.sessions.map(({ id }) => id));
+    setOpenBrowsers((previous) => {
+      const next = new Set([...previous].filter((id) => !id || ids.has(id)));
+      return next.size === previous.size ? previous : next;
+    });
+  }, [config]);
   const selectionButton = useRef<HTMLButtonElement>(null);
   const shutdown = useShutdown(hasNativeTitlebarOverlay, setError);
   const maximized = visible.some((session) => session.id === requestedMaximized) ? requestedMaximized : null;
@@ -120,7 +140,21 @@ export function WorkspaceScreen() {
       setMaximized(null);
     } catch { /* The workspace saver displays the error. */ }
   };
-  const layout = terminalRows(visible.length, width, config.layout);
+  const tabbed = config.layout === 'tabs';
+  const gridLayout = config.layout === 'tall' ? 'tall' : 'wide';
+  const layout = terminalRows(visible.length, width, gridLayout);
+  const hideBrowser = () => {
+    setOpenBrowsers((previous) => {
+      const next = new Set(previous);
+      next.delete(browserId);
+      return next;
+    });
+    document.getElementById('workspace-browser-toggle')?.focus();
+  };
+  const browser = hasNativeTitlebarOverlay
+    ? <WorkspaceBrowser key={browserId} id={browserId} open={browserOpen} onClose={hideBrowser} />
+    : undefined;
+  const browserInTab = tabbed && !!selected;
   const layoutText = layout.length > 1 && new Set(layout).size > 1 ? layout.join(' + ') : `${layout[0]} × ${layout.length}`;
 
   const folders = {
@@ -139,7 +173,11 @@ export function WorkspaceScreen() {
     data-android-open={!!androidSession} style={androidWidth ? { '--android-pane-width': androidWidth + 'px' } as CSSProperties : undefined}
     onPointerDownCapture={leaveTerminalHeaders} onFocusCapture={leaveTerminalHeaders}>
     <WorkspaceToolbar sidebarHidden={config.sidebarHidden} folders={folders}
-      layout={config.layout} gridSize={visible.length ? (maximized ? '1 × 1' : layoutText) : undefined}
+      layout={config.layout} gridSize={maximized ? '1 × 1' : layoutText}
+      browserOpen={browserOpen} onToggleBrowser={hasNativeTitlebarOverlay ? () => {
+        if (browserOpen) hideBrowser();
+        else openBrowserRequests([browserId]);
+      } : undefined}
       hasHistory={config.workspaces.some((item) => item.repositories.length > 0)}
       shutdown={shutdown.status} shutdownPending={shutdown.pending} onToggleShutdown={() => { void shutdown.toggle(); }}
       onToggleSidebar={() => { void update((previous) => ({ ...previous, sidebarHidden: !previous.sidebarHidden })); }}
@@ -152,7 +190,7 @@ export function WorkspaceScreen() {
         if (selected) void addSession(selectedRepo, selected.name, selected.cwd, 'codex');
         else openOverlay('new', selectedRepo);
       } : undefined}
-      androidOpen={!!androidSession} onToggleAndroid={androidSession || (selected && androidProjects) ? () => {
+      showAndroid={!!selected} androidOpen={!!androidSession} onToggleAndroid={androidSession || (selected && androidProjects) ? () => {
         if (androidSession) setAndroidTarget(undefined);
         else if (selected && androidProjects) {
           setAgentOpen(false);
@@ -272,55 +310,63 @@ export function WorkspaceScreen() {
         </Presence>
       </footer>}
     </aside>
-    <main className="workspace" ref={workspaceSurface}>
+    <main className="workspace">
       {error && <div className="workspace-error" role="alert"><span>{error}</span><button className="icon-button" aria-label="Dismiss error" onClick={() => setError('')}><X /></button></div>}
       {cloneOutput && <CloneProgress key={cloneOutput.startedAt} output={cloneOutput} onDismiss={dismissCloneOutput} />}
-      <div className="workspace-deck">
-        <Presence open={!visible.length} variant="pane" className="workspace-home">
-          <section className="workspace-empty" aria-label="Start in a folder">
-            <div className="folder-launcher">
-              <FolderActions {...folders} />
-              {recent.length > 0 && <section className="recent-repositories" aria-labelledby="recent-repositories-heading">
-                <h2 id="recent-repositories-heading">Recent repositories</h2>
-                <ul>
-                  {recent.map((repo) => <li key={repo.path}>
-                    <button type="button" className="text-button" title={repo.path} disabled={folders.busy}
-                      onClick={() => { void openFolder(true, repo.path); }}>
-                      <FolderGit2 /><span>{repo.name}</span>
-                    </button>
-                  </li>)}
-                </ul>
-              </section>}
+      <div className="workspace-content">
+        {browserInTab && <SessionTabs sessions={visible} states={states} active={selected.id} onSelect={focusSession} />}
+        <div className="workspace-body browser-split" data-browser={!browserInTab && browserOpen || undefined}
+          data-browser-only={browserOpen && !visible.length || undefined}>
+          <div className="workspace-deck" ref={workspaceSurface} hidden={browserOpen && !visible.length}>
+            <Presence open={!visible.length} variant="pane" className="workspace-home">
+              <section className="workspace-empty" aria-label="Start in a folder">
+                <div className="folder-launcher">
+                  <FolderActions {...folders} />
+                  {recent.length > 0 && <section className="recent-repositories" aria-labelledby="recent-repositories-heading">
+                    <h2 id="recent-repositories-heading">Recent repositories</h2>
+                    <ul>
+                      {recent.map((repo) => <li key={repo.path}>
+                        <button type="button" className="text-button" title={repo.path} disabled={folders.busy}
+                          onClick={() => { void openFolder(true, repo.path); }}>
+                          <FolderGit2 /><span>{repo.name}</span>
+                        </button>
+                      </li>)}
+                    </ul>
+                  </section>}
+                </div>
+              </section>
+            </Presence>
+            <div className="grid-wrap">
+              <Grid layout={gridLayout} width={width} maximized={maximized} tabId={browserInTab ? selected.id : undefined}
+                tabBrowser={browserInTab ? browser : undefined} browserOpen={browserOpen} split={config.split}
+                sidebarHidden={config.sidebarHidden} hasError={!!error}
+                onSplit={(key, value) => update((previous) => ({ ...previous, split: { ...previous.split, [key]: value } }))}
+                items={groups.flat().flatMap((session) => {
+                  const repo = config.workspaces.find((item) => item.id === session.workspaceId)?.repositories.find((item) => item.id === session.repoId);
+                  if (!repo) return [];
+                  const inView = session.workspaceId === workspace?.id;
+                  const position = visibleOrder.get(session.id) ?? -1;
+                  const earlier = position > 0 ? visible[position - 1]?.id : undefined;
+                  const later = position >= 0 ? visible[position + 1]?.id : undefined;
+                  return [{ id: session.id, group: repo.id, visible: inView, active: selected?.id === session.id, content: <SessionPanel session={session} repo={repo} request={launches[session.id]}
+                    selected={selectedTerminals.includes(session)}
+                    live={states[session.id]} preferences={config.preferences} requestedView={sessionViews[session.id]}
+                    terminalFocus={terminalFocus?.id === session.id ? terminalFocus.request : undefined}
+                    visible={inView && (tabbed ? selected?.id === session.id : !maximized || maximized === session.id)} maximized={!tabbed && maximized === session.id} composer={composing === session.id}
+                    onMoveEarlier={earlier ? () => reorderSession(session.id, earlier) : undefined}
+                    onMoveLater={later ? () => reorderSession(session.id, later) : undefined}
+                    onMoveTo={(target) => reorderSession(session.id, target)}
+                    onFocus={() => focusSession(session.id)}
+                    onMaximize={tabbed ? undefined : () => setMaximized((value) => value === session.id ? null : session.id)}
+                    onClose={() => { void closeSession(session); }}
+                    onSwitchBranch={(branch, checkout) => switchBranch(session, branch, checkout)}
+                    onLaunchSettled={(message) => finishLaunch(session.id, message)}
+                    onLaunch={(mode, threadId) => { void launch(session, mode, threadId); }}
+                    onComposer={() => toggleComposer(session.id)} /> }];
+                })} />
             </div>
-          </section>
-        </Presence>
-        <div className="grid-wrap">
-          <Grid layout={config.layout} width={width} maximized={maximized} split={config.split}
-            sidebarHidden={config.sidebarHidden} hasError={!!error}
-            onSplit={(key, value) => update((previous) => ({ ...previous, split: { ...previous.split, [key]: value } }))}
-            items={groups.flat().flatMap((session) => {
-              const repo = config.workspaces.find((item) => item.id === session.workspaceId)?.repositories.find((item) => item.id === session.repoId);
-              if (!repo) return [];
-              const inView = session.workspaceId === workspace?.id;
-              const position = visibleOrder.get(session.id) ?? -1;
-              const earlier = position > 0 ? visible[position - 1]?.id : undefined;
-              const later = position >= 0 ? visible[position + 1]?.id : undefined;
-              return [{ id: session.id, group: repo.id, visible: inView, active: selected?.id === session.id, content: <SessionPanel session={session} repo={repo} request={launches[session.id]}
-                selected={selectedTerminals.includes(session)}
-                live={states[session.id]} preferences={config.preferences} requestedView={sessionViews[session.id]}
-                terminalFocus={terminalFocus?.id === session.id ? terminalFocus.request : undefined}
-                visible={inView && (!maximized || maximized === session.id)} maximized={maximized === session.id} composer={composing === session.id}
-                onMoveEarlier={earlier ? () => reorderSession(session.id, earlier) : undefined}
-                onMoveLater={later ? () => reorderSession(session.id, later) : undefined}
-                onMoveTo={(target) => reorderSession(session.id, target)}
-                onFocus={() => focusSession(session.id)}
-                onMaximize={() => setMaximized((value) => value === session.id ? null : session.id)}
-                onClose={() => { void closeSession(session); }}
-                onSwitchBranch={(branch, checkout) => switchBranch(session, branch, checkout)}
-                onLaunchSettled={(message) => finishLaunch(session.id, message)}
-                onLaunch={(mode, threadId) => { void launch(session, mode, threadId); }}
-                onComposer={() => toggleComposer(session.id)} /> }];
-            })} />
+          </div>
+          {!browserInTab && browser}
         </div>
       </div>
       {androidSession && <div ref={setAndroidToolsHost} className="android-tools-host" />}

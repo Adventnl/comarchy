@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FocusEvent, KeyboardEvent } from 'react';
-import { Check, ChevronDown, FolderOpen, History, LayoutGrid, Monitor, MonitorOff, PanelLeft, PanelRight, Plus, Settings, Smartphone } from 'lucide-react';
+import { Check, ChevronDown, FolderOpen, Globe, History, LayoutGrid, Monitor, MonitorOff, PanelLeft, PanelRight, Plus, Settings, Smartphone, SquareStack } from 'lucide-react';
 import type { Config, ShutdownStatus } from '../../shared/types/workspace';
 import { FolderActions, type FolderActionsProps } from './FolderActions';
 import { ShutdownControl } from './ShutdownControl';
@@ -15,12 +15,15 @@ interface WorkspaceToolbarProps {
   sidebarHidden: boolean;
   folders: FolderActionsProps;
   layout: Config['layout'];
-  gridSize: string | undefined;
+  gridSize: string;
+  browserOpen: boolean;
+  onToggleBrowser?: () => void;
   hasHistory: boolean;
   onToggleSidebar: () => void;
   onHistory: () => void;
   onLayout: (layout: Config['layout']) => void;
   onNewSession: (() => void) | undefined;
+  showAndroid: boolean;
   androidOpen: boolean;
   onToggleAndroid?: () => void;
   agentOpen: boolean;
@@ -34,7 +37,7 @@ interface WorkspaceToolbarProps {
 export function WorkspaceToolbar({
   sidebarHidden, folders, layout, gridSize, hasHistory,
   onToggleSidebar, onHistory, onLayout, onNewSession, agentOpen, onToggleAgent, onSettings,
-  androidOpen, onToggleAndroid,
+  showAndroid, androidOpen, onToggleAndroid, browserOpen, onToggleBrowser,
   shutdown, shutdownPending, onToggleShutdown,
 }: WorkspaceToolbarProps) {
   const keepAwake = useKeepAwake();
@@ -42,10 +45,6 @@ export function WorkspaceToolbar({
   const foldersTrigger = useRef<HTMLButtonElement>(null);
   const layoutTrigger = useRef<HTMLButtonElement>(null);
   const trigger = picker === 'folders' ? foldersTrigger : layoutTrigger;
-
-  useEffect(() => {
-    if (!gridSize && picker === 'layout') setPicker(null);
-  }, [gridSize, picker]);
 
   useEffect(() => {
     if (!picker) return;
@@ -80,10 +79,12 @@ export function WorkspaceToolbar({
     action();
   }
 
+  const LayoutIcon = layout === 'tabs' ? SquareStack : LayoutGrid;
+  const layoutLabel = layout === 'tabs' ? 'Tabs' : gridSize;
   const sidebarLabel = sidebarHidden ? 'Show sidebar' : 'Hide sidebar';
 
   return <header className="window-toolbar" data-tauri-drag-region="true" aria-label="Workspace controls"
-    data-android-available={!!onToggleAndroid}>
+    data-android-available={showAndroid}>
     <div className="toolbar-navigation">
       <button type="button" className="icon-button" title={sidebarLabel} aria-label={sidebarLabel}
         aria-expanded={!sidebarHidden} onClick={onToggleSidebar}><PanelLeft /></button>
@@ -91,7 +92,7 @@ export function WorkspaceToolbar({
     <div className="toolbar-actions">
       <div className="folders-picker" onBlur={folders.busy ? undefined : dismissOnBlur} onKeyDown={dismissOnEscape}>
         <button ref={foldersTrigger} type="button" className="text-button toolbar-picker"
-          aria-expanded={picker === 'folders'} aria-controls={picker === 'folders' ? 'toolbar-folders' : undefined}
+          aria-label="Folders" aria-expanded={picker === 'folders'} aria-controls={picker === 'folders' ? 'toolbar-folders' : undefined}
           onClick={(event) => toggle('folders', event.currentTarget)}>
           <FolderOpen /><span>Folders</span><ChevronDown className="toolbar-chevron" />
         </button>
@@ -107,20 +108,27 @@ export function WorkspaceToolbar({
         <button type="button" className="icon-button" title="History" aria-label="History"
           onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); onHistory(); }}><History /></button>
       </div>
-      <div className="layout-picker toolbar-slot" data-available={!!gridSize} inert={!gridSize} onBlur={dismissOnBlur} onKeyDown={dismissOnEscape}>
+      <div className="layout-picker toolbar-slot" data-available="true" onBlur={dismissOnBlur} onKeyDown={dismissOnEscape}>
         <button ref={layoutTrigger} type="button" className="layout-select text-button toolbar-picker" title="Terminal layout"
-          aria-label="Terminal layout" aria-expanded={!!gridSize && picker === 'layout'} aria-controls={gridSize && picker === 'layout' ? 'toolbar-layouts' : undefined}
+          aria-label="Terminal layout" aria-expanded={picker === 'layout'} aria-controls={picker === 'layout' ? 'toolbar-layouts' : undefined}
           onClick={(event) => toggle('layout', event.currentTarget)}>
-          <LayoutGrid /><span key={gridSize ?? 'empty'} className="toolbar-layout-size">{gridSize ?? '1 × 1'}</span><ChevronDown className="toolbar-chevron" />
+          <LayoutIcon /><span key={layoutLabel} className="toolbar-layout-size">{layoutLabel}</span><ChevronDown className="toolbar-chevron" />
         </button>
-        <Presence open={!!gridSize && picker === 'layout'} variant="popover" id="toolbar-layouts" className="toolbar-popover layout-options" role="group" aria-label="Terminal layouts">
-          {(['wide', 'tall'] as const).map((preset) => <button key={preset} type="button" aria-pressed={layout === preset}
+        <Presence open={picker === 'layout'} variant="popover" id="toolbar-layouts" className="toolbar-popover layout-options" role="group" aria-label="Terminal layouts">
+          {([
+            ['wide', 'Grid · 3 × 2 Wide'],
+            ['tall', 'Grid · 2 × 3 Tall'],
+            ['tabs', 'Tab view'],
+          ] as const).map(([preset, label]) => <button key={preset} type="button" aria-pressed={layout === preset}
             onClick={() => choose(() => onLayout(preset))}>
-            {preset === 'wide' ? '3 × 2 · Wide' : '2 × 3 · Tall'}
+            {label}
             <Check className="toolbar-check" aria-hidden="true" />
           </button>)}
         </Presence>
       </div>
+      {onToggleBrowser && <button id="workspace-browser-toggle" type="button" className="icon-button"
+        title="Browser" aria-label="Browser" aria-expanded={browserOpen} aria-controls="workspace-browser"
+        onClick={onToggleBrowser}><Globe /></button>}
       {keepAwake.supported && <button type="button" className="icon-button toolbar-awake"
         aria-label="Keep screen awake" aria-pressed={keepAwake.enabled} disabled={keepAwake.pending}
         title={keepAwake.error || 'Keep screen awake while Comarchy is focused'}
@@ -133,9 +141,9 @@ export function WorkspaceToolbar({
         <button type="button" className="primary toolbar-new-session" title="New session" aria-label="New session"
           onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); onNewSession?.(); }}><Plus /><span>New session</span></button>
       </div>
-      {onToggleAndroid && <button id="android-preview-toggle" type="button" className="text-button toolbar-android"
+      {showAndroid && <button id="android-preview-toggle" type="button" className="text-button toolbar-android"
         title="Android preview" aria-label="Android preview" aria-expanded={androidOpen}
-        aria-controls={androidOpen ? 'android-preview' : undefined} onClick={onToggleAndroid}>
+        aria-controls={androidOpen ? 'android-preview' : undefined} disabled={!onToggleAndroid} onClick={onToggleAndroid}>
         <Smartphone /><span>Android</span>
       </button>}
       <button id="comarchy-agent-toggle" type="button" className="text-button toolbar-agent" title="Comarchy Agent"

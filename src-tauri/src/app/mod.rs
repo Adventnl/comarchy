@@ -1,5 +1,7 @@
 pub(crate) mod android_preview;
 mod automation;
+#[cfg(target_os = "macos")]
+mod browser;
 mod commands;
 #[cfg(unix)]
 mod dispatch;
@@ -25,7 +27,10 @@ use session_events::Running;
 pub(crate) use dispatch::dispatch;
 
 pub(crate) fn run(show: bool, #[cfg(unix)] listener: crate::cli::Listener) -> tauri::Result<()> {
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.manage(browser::BrowserRequests::default());
+    let app = builder
         .menu(application_menu)
         .on_menu_event(|app, event| {
             if event.id() == "quit-comarchy" {
@@ -58,6 +63,12 @@ pub(crate) fn run(show: bool, #[cfg(unix)] listener: crate::cli::Listener) -> ta
         })
         .on_window_event(lifecycle::on_window_event)
         .invoke_handler(tauri::generate_handler![
+            #[cfg(target_os = "macos")]
+            browser::browser_viewport,
+            #[cfg(target_os = "macos")]
+            browser::browser_action,
+            #[cfg(target_os = "macos")]
+            browser::take_browser_requests,
             commands::workspace_load,
             commands::workspace_save,
             commands::workspace_clean_repositories,

@@ -156,6 +156,10 @@ pub(super) fn setup(
 
 pub(super) fn on_window_event(window: &Window, event: &WindowEvent) {
     super::keep_awake::window_event(window, event);
+    #[cfg(target_os = "macos")]
+    if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
+        super::browser::close();
+    }
     if let WindowEvent::CloseRequested { api, .. } = event {
         if !window.state::<Running>().quit.load(Ordering::Acquire) {
             api.prevent_close();

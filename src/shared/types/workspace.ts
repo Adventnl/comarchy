@@ -64,7 +64,7 @@ export interface Config {
   workspaces: Workspace[];
   sessions: Session[];
   activeWorkspace: string;
-  layout: 'wide' | 'tall';
+  layout: 'wide' | 'tall' | 'tabs';
   sidebarHidden: boolean;
   split: Record<string, number[]>;
   preferences: Preferences;

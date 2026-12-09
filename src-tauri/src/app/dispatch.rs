@@ -213,6 +213,18 @@ async fn dispatch_runtime(app: &AppHandle, command: &str, p: &Params) -> Result<
             .map_err(|err| err.to_string())?;
             value(())
         }
+        #[cfg(target_os = "macos")]
+        "browser open" => {
+            let id = id()?;
+            automation::config(app).session_repository(&id)?;
+            let url = super::browser::web_url(&p.required::<String>("url")?)?;
+            let selection = Params(json!({"id": id}));
+            Box::pin(dispatch_runtime(app, "session select", &selection)).await?;
+            Box::pin(dispatch_runtime(app, "app show", &Params(json!({})))).await?;
+            ack(super::browser::open_from_cli(app, id, url).await)
+        }
+        #[cfg(not(target_os = "macos"))]
+        "browser open" => Err("The workspace browser is available on macOS.".into()),
         "android start" => {
             let cwd = Path::new(&p.path("cwd")?)
                 .canonicalize()

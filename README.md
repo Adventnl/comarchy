@@ -2,6 +2,8 @@
 
 Comarchy is a macOS workspace for up to six real Codex CLI or shell terminals. Each session has Terminal, Explorer, Source Control, Branches, and Output views for its checkout.
 
+To preview a web app, ask Codex in Comarchy to open its URL or run `comarchy browser open <session-id> <url>`. Get session IDs with `comarchy session list`. In Tabs layout, each session keeps its own browser and navigation history.
+
 ## Run on macOS
 
 Install Xcode Command Line Tools with the macOS 26 SDK or newer, Rust, Node.js 22.12 or newer, Git, and the Codex CLI. Sign in to Codex from Terminal before opening the workspace.
@@ -20,6 +22,8 @@ Build a local Mac application with `npm run tauri build`. Cargo places the app i
 - Comarchy starts at home with no open terminals. Switch workspaces in the sidebar. From home or the **Folders** menu, use **Open from Folder** to open a local folder. To clone, paste a GitHub repository URL, click **Clone**, and pick the parent folder. Use **Add folder** in the sidebar to register a folder without opening a terminal. Click **+** beside a folder to start Codex there, or use its **Worktrees** menu to choose a checkout.
 - To remove several folders, click **Select** in the sidebar, then click folder names or **Select all** and choose **Remove selected**. Press **Esc** or click **Clear selection** to exit selection. The chevrons expand and collapse rows in either mode. Removing a folder closes its terminals and leaves its local files on disk.
 - Panels are grouped by repository. **⌘T** opens a shell beside the active session in the same checkout. **⌘W** closes the active terminal. Click a terminal header and press **Ctrl+A**, then **Ctrl+W**, to select and close every terminal in the workspace. **⌘⇧W** closes them directly. Closing the last terminal returns to home. **⌘Q** quits Comarchy. Drag a panel by its grip to reorder it within its group or move the group, drag the dividers to resize, or maximize a session.
+- Open **Terminal layout → Tab view** to show one terminal session at a time. Switch sessions from the tabs above the terminal. Pick a grid preset to show sessions together.
+- Click the globe beside **Terminal layout** to open **Browser**. Enter a local address such as `localhost:3000` or an HTTP(S) URL. Closing the pane keeps the page available for the rest of the Comarchy session.
 - In **Output**, enter a command such as `npm run dev` to run it in the session’s checkout and follow stdout and stderr. Use **Stop** to end the program.
 - **Branches** shows local and fetched origin branches and their ahead and behind counts against the default branch. Fetch to update the comparison. Switching a running session asks before stopping its terminal.
 - **PR & Merge** requires an authenticated GitHub CLI and a GitHub.com `origin`. Confirm to commit all unignored changes, push the feature branch, and open and merge a pull request into the default branch. Codex writes the PR description. After GitHub confirms the merge, Comarchy deletes the merged branch locally and on origin if its tip still matches the PR. The checkout stays open at the merged branch’s last commit. If GitHub blocks a merge, resolve the requirements and retry to reuse the open PR.

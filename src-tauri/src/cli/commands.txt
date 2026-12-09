@@ -3,6 +3,7 @@ app show | Show the desktop window
 app hide | Hide the desktop window
 app quit --force:bool | Quit and stop all terminals
 android start ?cwd:path --module --variant --apk:path --build-script:path --avd --no-live:bool | Run an Android app in Comarchy
+browser open id url | Open an HTTP or HTTPS preview in a session
 workspace list | List workspaces and their IDs
 workspace show --workspace | Read one workspace
 workspace create name | Create and select a workspace
@@ -45,8 +46,8 @@ shutdown on | Arm macOS shutdown when idle
 shutdown off | Cancel idle shutdown
 settings show | Read application preferences
 settings update patch:json | Update application preferences
-layout show | Read the grid and sidebar settings
-layout set --layout --sidebar-hidden:boolval --split:json | Update the grid or sidebar
+layout show | Read the terminal layout and sidebar settings
+layout set --layout --sidebar-hidden:boolval --split:json | Update the layout (wide, tall, or tabs) or sidebar
 clipboard read | Read text from the macOS clipboard
 clipboard write ?text --stdin:stdin | Write text to the macOS clipboard
 clean ?cwd:path --all:bool --apply:bool | Preview or delete untracked checkout files

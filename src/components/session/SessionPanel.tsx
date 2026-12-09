@@ -39,7 +39,7 @@ export function SessionPanel({ session, repo, request, live, preferences, termin
   composer: boolean;
   selected: boolean;
   onFocus: () => void;
-  onMaximize: () => void;
+  onMaximize?: () => void;
   onMoveEarlier?: () => void;
   onMoveLater?: () => void;
   onMoveTo: (target: string) => void;
@@ -163,8 +163,8 @@ export function SessionPanel({ session, repo, request, live, preferences, termin
       </div>
       <div className="session-actions">
         <span className={'state-label label-' + displayStatus} title={live?.message || processLabel}>{processLabel}</span>
-        <button className="icon-button" title={maximized ? 'Restore grid' : 'Maximize session'}
-          aria-label={maximized ? 'Restore grid' : 'Maximize session'} onClick={onMaximize}>{maximized ? <Minimize2 /> : <Maximize2 />}</button>
+        {onMaximize && <button className="icon-button" title={maximized ? 'Restore grid' : 'Maximize session'}
+          aria-label={maximized ? 'Restore grid' : 'Maximize session'} onClick={onMaximize}>{maximized ? <Minimize2 /> : <Maximize2 />}</button>}
         <button className="icon-button" title="Close session" aria-label="Close session" onClick={onClose}><X /></button>
       </div>
     </header>

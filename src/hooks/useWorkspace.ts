@@ -56,7 +56,7 @@ export function useWorkspace() {
   const [error, setError] = useState('');
   const saveFailure = useRef('');
   const [width, setWidth] = useState(1200);
-  const workspaceSurface = useRef<HTMLElement>(null);
+  const workspaceSurface = useRef<HTMLDivElement>(null);
   const workspace = config && activeWorkspace(config);
   const groups = groupSessions(config?.sessions ?? []);
   const visible = groups.flat().filter((session) => session.workspaceId === workspace?.id);
@@ -558,7 +558,7 @@ export function useWorkspace() {
         }
         return;
       }
-      if (key === 'w' && !event.altKey && ((event.shiftKey && primary)
+      if (key === 'w' && !target?.closest('.workspace-browser') && !event.altKey && ((event.shiftKey && primary)
         || (!event.shiftKey && (primary || control) && (!control || !editing)))) {
         event.preventDefault();
         event.stopPropagation();

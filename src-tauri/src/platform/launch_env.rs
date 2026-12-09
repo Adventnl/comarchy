@@ -113,9 +113,20 @@ pub(crate) fn installed_codex(configured: &str) -> Result<PathBuf, String> {
     }
     #[cfg(target_os = "macos")]
     {
-        let bundled = PathBuf::from("/Applications/Codex.app/Contents/Resources/codex");
-        if executable(&bundled) {
-            return Ok(bundled);
+        let applications = PathBuf::from("/Applications");
+        let user_applications =
+            env::var_os("HOME").map(|home| PathBuf::from(home).join("Applications"));
+        let bundled = [applications]
+            .into_iter()
+            .chain(user_applications)
+            .flat_map(|directory| {
+                [
+                    directory.join("Codex.app/Contents/Resources/codex"),
+                    directory.join("ChatGPT.app/Contents/Resources/codex-cli/bin/codex"),
+                ]
+            });
+        if let Some(path) = bundled.into_iter().find(|path| executable(path)) {
+            return Ok(path);
         }
     }
     Err("Codex CLI was not found. Install it or set its executable path in Settings.".into())

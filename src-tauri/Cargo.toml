@@ -29,9 +29,15 @@ roxmltree = "0.21"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-tokio = { version = "1", features = ["net", "time", "macros"] }
+tokio = { version = "1", features = ["net", "time", "macros", "sync"] }
 tokio-tungstenite = "0.29"
 futures-util = { version = "0.3", features = ["sink"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10"
+
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSView"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSError", "NSGeometry", "NSString", "NSURL", "NSURLRequest"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["block2", "objc2-app-kit", "WKFrameInfo", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore"] }

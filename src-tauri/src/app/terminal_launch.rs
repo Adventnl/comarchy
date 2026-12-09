@@ -127,9 +127,11 @@ pub(super) fn launch_locked(
     check_launch(&running, &ptys, &request)?;
     running.activity.fetch_add(1, Ordering::Relaxed);
     let (mut launch, lease, preferences) = prepare_launch(app, &request)?;
-    let instructions = (request.id == AGENT_ID)
-        .then(agent_instructions)
-        .transpose()?;
+    let instructions = if request.mode == Mode::Codex {
+        codex_instructions(&request.id)?
+    } else {
+        None
+    };
     let TerminalRequest {
         id,
         token,
@@ -344,16 +346,42 @@ fn agent_directory(executable: &Path) -> Option<&Path> {
         .parent()
 }
 
-fn agent_instructions() -> Result<String, String> {
+fn codex_instructions(id: &str) -> Result<Option<String>, String> {
+    if id != AGENT_ID && !cfg!(target_os = "macos") {
+        return Ok(None);
+    }
     let executable = std::env::current_exe().map_err(|error| error.to_string())?;
-    let cli = format!("'{}'", executable.to_string_lossy().replace('\'', "'\\''"));
-    Ok(format!(
+    let cli = shell_quote(&executable.to_string_lossy());
+    let preview = |session: &str| {
+        format!(
+            " When the user asks to open or preview a web app, including a localhost URL, \
+         run {cli} browser open {session} '<url>' to open it in Comarchy's side browser."
+        )
+    };
+    if id != AGENT_ID {
+        return Ok(Some(format!(
+            "You are running in a Comarchy terminal session.{}",
+            preview(&shell_quote(id))
+        )));
+    }
+    let mut instructions = format!(
         "You are Comarchy Agent. Organize repositories and coordinate their Codex sessions. \
          Use the starting directory as the default clone destination. Use the Comarchy CLI \
          at {cli}. Run {cli} help to discover workspace, repo, session, and codex commands. \
          For prompts across repositories, start or reuse one session per target and report each result. \
          Before destructive work, preview the exact repositories and files affected and ask for confirmation."
-    ))
+    );
+    if cfg!(target_os = "macos") {
+        instructions.push_str(&preview("'<session-id>'"));
+        instructions.push_str(&format!(
+            " Get the target session ID from {cli} session list."
+        ));
+    }
+    Ok(Some(instructions))
+}
+
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
 }
 
 fn can_resume(

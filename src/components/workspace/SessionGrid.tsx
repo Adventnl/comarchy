@@ -38,11 +38,14 @@ function weightsFor(split: Record<string, number[]>, key: string, count: number)
     : Array.from({ length: count }, () => 1);
 }
 
-export function Grid({ items, layout, width, maximized, split, sidebarHidden, hasError, onSplit }: {
+export function Grid({ items, layout, width, maximized, tabId, tabBrowser, browserOpen, split, sidebarHidden, hasError, onSplit }: {
   items: GridItem[];
   layout: 'wide' | 'tall';
   width: number;
   maximized: string | null;
+  tabId?: string;
+  tabBrowser?: ReactNode;
+  browserOpen?: boolean;
   split: Record<string, number[]>;
   sidebarHidden: boolean;
   hasError: boolean;
@@ -52,6 +55,7 @@ export function Grid({ items, layout, width, maximized, split, sidebarHidden, ha
   const [dragged, setDragged] = useState<{ key: string; value: number[] } | null>(null);
   const [pendingSplits, setPendingSplits] = useState<Record<string, { value: number[] }>>({});
   const visible = items.filter((item) => item.visible);
+  const expanded = tabId ?? maximized;
   const rows = terminalRows(visible.length, width, layout);
   const topology = rows.join('-');
   const topKey = topology + ':height';
@@ -177,22 +181,28 @@ export function Grid({ items, layout, width, maximized, split, sidebarHidden, ha
       {...resizeDivider(topKey, rowWeights, index, false)} />,
   ));
 
-  const narrow = !maximized && visible.length > 1;
-  const shown = new Set(maximized ? visible.filter((item) => item.id === maximized).map((item) => item.id) : geometry.keys());
-  const revision = JSON.stringify([sidebarHidden, hasError, maximized, [...geometry]]);
+  const narrow = !expanded && visible.length > 1;
+  const shown = expanded ? new Set([expanded]) : new Set(geometry.keys());
+  const revision = JSON.stringify([sidebarHidden, hasError, expanded, [...geometry]]);
   return <div className="grid-scroll" data-empty={!visible.length || undefined}>
-    <PanelMotion surface={surface} visible={shown} revision={revision} direct={!!dragged} minHeight={narrow ? rows.length * 180 : undefined}>
-      {!maximized && outlines.map(({ key, top, left, width, height }) =>
+    <PanelMotion surface={surface} visible={shown} revision={revision} direct={!!dragged || !!tabId} minHeight={narrow ? rows.length * 180 : undefined}>
+      {!expanded && outlines.map(({ key, top, left, width, height }) =>
         <div key={key} className="repo-outline" data-grid-chrome={'outline:' + key} aria-hidden="true" style={{
           top: top + '%', left: left + '%', width: width + '%', height: height + '%',
         }} />)}
       {items.map(({ id, content, active }) => (
         <div key={id} className="panel-slot" data-panel={id} data-panel-active={active || undefined} hidden={!shown.has(id)}
-          style={maximized === id ? { inset: 0 } : geometry.get(id)}>
-          <div className="panel-frame">{content}</div>
+          id={'workspace-session-' + id} role={tabId ? 'tabpanel' : undefined}
+          aria-labelledby={tabId ? 'workspace-tab-' + id : undefined}
+          style={expanded === id ? { inset: 0 } : geometry.get(id)}>
+          <div className={'panel-frame' + (tabId === id ? ' browser-split' : '')}
+            data-browser={tabId === id && browserOpen || undefined}>
+            {content}
+            {tabId === id && tabBrowser}
+          </div>
         </div>
       ))}
-      {!maximized && dividers}
+      {!expanded && dividers}
     </PanelMotion>
   </div>;
 }

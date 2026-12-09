@@ -201,9 +201,9 @@ pub(super) async fn dispatch(app: &AppHandle, command: &str, p: &Params) -> Resu
             let splits: Option<BTreeMap<String, Vec<f64>>> = p.optional("split")?;
             if layout
                 .as_ref()
-                .is_some_and(|layout| !matches!(layout.as_str(), "wide" | "tall"))
+                .is_some_and(|layout| !matches!(layout.as_str(), "wide" | "tall" | "tabs"))
             {
-                return Err("Layout must be wide or tall.".into());
+                return Err("Layout must be wide, tall, or tabs.".into());
             }
             if splits.as_ref().is_some_and(|splits| {
                 splits.values().any(|sizes| {
