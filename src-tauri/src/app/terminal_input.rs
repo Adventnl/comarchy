@@ -10,6 +10,11 @@ mod mac {
     pub(super) type Operation = unsafe extern "C" fn(*const c_char, Callback, *mut c_void);
 
     extern "C" {
+        pub(super) fn comarchy_request_microphone(
+            unused: *const c_char,
+            result: Callback,
+            context: *mut c_void,
+        );
         pub(super) fn comarchy_start_dictation(
             token: *const c_char,
             result: Callback,
@@ -58,6 +63,30 @@ mod mac {
             .run_on_main_thread(move || unsafe { comarchy_cancel_dictation(token.as_ptr()) })
             .map_err(|error| error.to_string())
     }
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub(super) async fn request_microphone(window: WebviewWindow) -> Result<(), String> {
+    mac::run(window, String::new(), mac::comarchy_request_microphone)
+        .await
+        .map(|_| ())
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub(super) async fn open_full_disk_access() -> Result<(), String> {
+    crate::platform::background(|| {
+        let status = std::process::Command::new("/usr/bin/open")
+            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
+            .status()
+            .map_err(|error| error.to_string())?;
+        if status.success() {
+            return Ok(());
+        }
+        Err("Open System Settings → Privacy & Security → Full Disk Access.".into())
+    })
+    .await
 }
 
 #[tauri::command]

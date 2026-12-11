@@ -14,6 +14,8 @@ mod terminal_input;
 mod terminal_launch;
 mod terminal_output;
 mod terminals;
+#[cfg(target_os = "macos")]
+mod update;
 
 use crate::{
     checkout::{self, CheckoutState},
@@ -29,7 +31,9 @@ pub(crate) use dispatch::dispatch;
 pub(crate) fn run(show: bool, #[cfg(unix)] listener: crate::cli::Listener) -> tauri::Result<()> {
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
-    let builder = builder.manage(browser::BrowserRequests::default());
+    let builder = builder
+        .manage(browser::BrowserRequests::default())
+        .manage(update::Installing::default());
     let app = builder
         .menu(application_menu)
         .on_menu_event(|app, event| {
@@ -69,6 +73,10 @@ pub(crate) fn run(show: bool, #[cfg(unix)] listener: crate::cli::Listener) -> ta
             browser::browser_action,
             #[cfg(target_os = "macos")]
             browser::take_browser_requests,
+            #[cfg(target_os = "macos")]
+            update::check_app_update,
+            #[cfg(target_os = "macos")]
+            update::install_app_update,
             commands::workspace_load,
             commands::workspace_save,
             commands::workspace_clean_repositories,
@@ -97,6 +105,10 @@ pub(crate) fn run(show: bool, #[cfg(unix)] listener: crate::cli::Listener) -> ta
             android_preview::take_android_request,
             android_preview::android_preview_input,
             android_preview::stop_android_preview,
+            #[cfg(target_os = "macos")]
+            terminal_input::request_microphone,
+            #[cfg(target_os = "macos")]
+            terminal_input::open_full_disk_access,
             terminal_input::start_dictation,
             terminal_input::stop_dictation,
             terminal_input::cancel_dictation,

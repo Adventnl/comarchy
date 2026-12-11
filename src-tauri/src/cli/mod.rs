@@ -6,6 +6,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::{self, Write};
+use std::{os::unix::process::CommandExt, process::Command};
 
 const PROTOCOL: u32 = 1;
 
@@ -51,6 +52,15 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
     if command == "android start" && params.get("cwd").is_none() {
         params["cwd"] =
             serde_json::json!(std::env::current_dir().map_err(|error| error.to_string())?);
+    }
+    if let Some(login_args) = match command.as_str() {
+        "codex login" if params["deviceAuth"] == true => Some(&["login", "--device-auth"][..]),
+        "codex login" => Some(&["login"][..]),
+        "codex login-status" => Some(&["login", "status"][..]),
+        _ => None,
+    } {
+        let codex = crate::platform::launch_env::installed_codex("")?;
+        return Err(Command::new(codex).args(login_args).exec().to_string());
     }
     let request = Request {
         version: PROTOCOL,
@@ -113,6 +123,18 @@ fn follow_output(mut request: Request) -> Result<(), String> {
             std::thread::sleep(std::time::Duration::from_millis(125));
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn desktop_after_update() -> Result<(), String> {
+    // The old process still owns the profile while Tauri shuts down its sessions.
+    for _ in 0..150 {
+        if let Some(listener) = socket::Endpoint::open()?.bind()? {
+            return crate::app::run(true, listener).map_err(|error| error.to_string());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    desktop(true)
 }
 
 pub(crate) fn desktop(show: bool) -> Result<(), String> {

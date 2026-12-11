@@ -23,6 +23,8 @@ fn main() {
             .and_then(|args| match args.as_slice() {
                 [flag] if flag == "--serve" => cli::desktop(false),
                 [flag] if flag == "--desktop" => cli::desktop(true),
+                #[cfg(target_os = "macos")]
+                [flag] if flag == "--after-update" => cli::desktop_after_update(),
                 [] => cli::desktop(true),
                 _ => cli::run(args),
             })

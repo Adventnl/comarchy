@@ -16,6 +16,10 @@ fn gui_environment() -> &'static GuiEnvironment {
     GUI_ENVIRONMENT.get_or_init(|| {
         let (login_path, editor) = login_environment();
         let mut paths = Vec::new();
+        #[cfg(target_os = "macos")]
+        if let Some(bundled) = bundled_runtime().map(|runtime| runtime.join("bin")) {
+            paths.push(bundled);
+        }
         for path in env::var_os("PATH")
             .iter()
             .chain(login_path.iter())
@@ -72,11 +76,23 @@ pub(crate) fn system_tool(name: &str) -> std::process::Command {
             .find(|path| executable(path))
             .unwrap_or_else(|| PathBuf::from(name));
         let mut command = std::process::Command::new(program);
+        command.env("PATH", gui_path());
         command.envs(super::proxy::environment(|_| false));
         command
     }
     #[cfg(not(target_os = "macos"))]
     std::process::Command::new(name)
+}
+
+#[cfg(target_os = "macos")]
+fn bundled_runtime() -> Option<PathBuf> {
+    let executable = env::current_exe().ok()?.canonicalize().ok()?;
+    let macos = executable.parent()?;
+    if macos.file_name()? != "MacOS" {
+        return None;
+    }
+    let runtime = macos.parent()?.join("Resources/comarchy-runtime");
+    runtime.is_dir().then_some(runtime)
 }
 
 pub fn find_shell() -> PathBuf {
@@ -105,6 +121,13 @@ pub(crate) fn installed_codex(configured: &str) -> Result<PathBuf, String> {
             return Ok(path);
         }
         return Err("Set the Codex executable to an absolute path to a runnable file.".into());
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(path) = bundled_runtime()
+        .map(|runtime| runtime.join("codex/bin/codex"))
+        .filter(|path| executable(path))
+    {
+        return Ok(path);
     }
     let program = if cfg!(windows) { "codex.exe" } else { "codex" };
     let mut candidates = env::split_paths(gui_path()).map(|path| path.join(program));

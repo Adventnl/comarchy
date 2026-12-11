@@ -35,7 +35,7 @@ private final class Dictation {
     }
 
     func start() async throws {
-        guard await AVCaptureDevice.requestAccess(for: .audio) else { throw DictationError.microphone }
+        guard await microphoneAccess() else { throw DictationError.microphone }
         guard Self.active === self else { throw CancellationError() }
 
         do {
@@ -114,6 +114,32 @@ private final class Dictation {
 }
 
 typealias DictationReply = @convention(c) (UnsafeMutableRawPointer, UnsafePointer<CChar>?, Bool) -> Void
+
+private func microphoneAccess() async -> Bool {
+    switch AVCaptureDevice.authorizationStatus(for: .audio) {
+    case .authorized:
+        return true
+    case .notDetermined:
+        return await AVCaptureDevice.requestAccess(for: .audio)
+    default:
+        return false
+    }
+}
+
+@_cdecl("comarchy_request_microphone")
+func requestMicrophone(_: UnsafePointer<CChar>, _ reply: DictationReply, _ context: UnsafeMutableRawPointer) {
+    guard #available(macOS 26.0, *) else {
+        reply(context, "Dictation requires macOS 26 or later.", false)
+        return
+    }
+    Task { @MainActor in
+        if await microphoneAccess() {
+            reply(context, nil, true)
+        } else {
+            reply(context, "Allow Comarchy in System Settings → Privacy & Security → Microphone.", false)
+        }
+    }
+}
 
 @_cdecl("comarchy_start_dictation")
 func startDictation(_ rawToken: UnsafePointer<CChar>, _ reply: DictationReply, _ context: UnsafeMutableRawPointer) {

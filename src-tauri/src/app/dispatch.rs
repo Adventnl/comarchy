@@ -107,6 +107,15 @@ async fn dispatch_runtime(app: &AppHandle, command: &str, p: &Params) -> Result<
             running.quit.store(true, Ordering::Release);
             value(())
         }
+        "agent start" => value(
+            automation::start(app.clone(), terminal_launch::AGENT_ID.into(), p.parse()?).await?,
+        ),
+        "agent status" => {
+            let terminal = automation::workspace_terminals(app.clone())
+                .into_iter()
+                .find(|snapshot| snapshot.terminal.id == terminal_launch::AGENT_ID);
+            value(terminal)
+        }
         "session list" => {
             let config = automation::config(app);
             let workspace: Option<String> = p.optional("workspace")?;
@@ -255,9 +264,14 @@ async fn dispatch_runtime(app: &AppHandle, command: &str, p: &Params) -> Result<
         }
         "terminal list" => value(automation::workspace_terminals(app.clone())),
         "terminal start" => value(automation::start(app.clone(), id()?, p.parse()?).await?),
-        "terminal stop" => {
-            let id = id()?;
-            automation::config(app).session_repository(&id)?;
+        "agent stop" | "terminal stop" => {
+            let id = if command == "agent stop" {
+                terminal_launch::AGENT_ID.into()
+            } else {
+                let id = id()?;
+                automation::config(app).session_repository(&id)?;
+                id
+            };
             if !terminals::stop_terminal(app.clone(), id, !force()?, None).await? {
                 return Err("A Codex prompt is active. Pass --force to stop it.".into());
             }

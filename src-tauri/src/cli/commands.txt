@@ -2,6 +2,11 @@ app status | Inspect the running app
 app show | Show the desktop window
 app hide | Hide the desktop window
 app quit --force:bool | Quit and stop all terminals
+agent start | Start Comarchy Agent
+agent status | Inspect Comarchy Agent
+agent stop --force:bool | Stop Comarchy Agent
+codex login --device-auth:bool | Sign in with the default Codex runtime
+codex login-status | Check sign-in for the default Codex runtime
 android start ?cwd:path --module --variant --apk:path --build-script:path --avd --no-live:bool | Run an Android app in Comarchy
 browser open id url | Open an HTTP or HTTPS preview in a session
 workspace list | List workspaces and their IDs

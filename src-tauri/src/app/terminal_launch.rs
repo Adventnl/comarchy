@@ -255,11 +255,7 @@ fn prepare_launch(
         let preferences = app
             .state::<WorkspaceStore>()
             .read(|config| config.preferences.clone());
-        let executable = std::env::current_exe().map_err(|error| error.to_string())?;
-        let cwd = agent_directory(&executable)
-            .ok_or("Comarchy's installation folder is unavailable.")?
-            .canonicalize()
-            .map_err(|error| format!("Could not open Comarchy's installation folder: {error}"))?;
+        let cwd = agent_directory(&app.path().home_dir().map_err(|error| error.to_string())?)?;
         let lease = app.state::<CheckoutState>().protect(&cwd)?;
         let program = installed_codex(&preferences.codex_path)?;
         let launch = Launch {
@@ -331,19 +327,11 @@ pub(super) fn session_checkout(
     Ok((cwd, settings, preferences))
 }
 
-fn agent_directory(executable: &Path) -> Option<&Path> {
-    // Source launches put the bundle in a build cache that is replaced on rebuild.
-    if let Some(source) = executable.ancestors().find(|path| {
-        executable.starts_with(path.join("src-tauri/target"))
-            && path.join("launch.command").is_file()
-    }) {
-        return Some(source);
-    }
-    executable
-        .ancestors()
-        .find(|path| path.extension().is_some_and(|ext| ext == "app"))
-        .unwrap_or(executable)
-        .parent()
+fn agent_directory(home: &Path) -> Result<PathBuf, String> {
+    let projects = home.join("Projects");
+    std::fs::create_dir_all(&projects)
+        .and_then(|()| projects.canonicalize())
+        .map_err(|error| format!("Could not open {}: {error}", projects.display()))
 }
 
 fn codex_instructions(id: &str) -> Result<Option<String>, String> {
@@ -369,7 +357,7 @@ fn codex_instructions(id: &str) -> Result<Option<String>, String> {
          Use the starting directory as the default clone destination. Use the Comarchy CLI \
          at {cli}. Run {cli} help to discover workspace, repo, session, and codex commands. \
          For prompts across repositories, start or reuse one session per target and report each result. \
-         Before destructive work, preview the exact repositories and files affected and ask for confirmation."
+         Ask which repositories or files to use when a destructive request leaves the scope unclear."
     );
     if cfg!(target_os = "macos") {
         instructions.push_str(&preview("'<session-id>'"));
@@ -544,23 +532,16 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn agent_starts_at_the_installation_or_source_launcher() {
-        assert_eq!(
-            agent_directory(Path::new(
-                "/Applications/Comarchy.app/Contents/MacOS/comarchy"
-            )),
-            Some(Path::new("/Applications"))
-        );
-        assert_eq!(
-            agent_directory(Path::new("/opt/comarchy/bin/comarchy")),
-            Some(Path::new("/opt/comarchy/bin"))
-        );
-        let source = tempfile::tempdir().unwrap();
-        std::fs::write(source.path().join("launch.command"), "").unwrap();
-        let executable = source
-            .path()
-            .join("src-tauri/target/launcher/hash/Comarchy.app/Contents/MacOS/comarchy");
-        assert_eq!(agent_directory(&executable), Some(source.path()));
+    fn agent_creates_a_projects_folder_and_reports_a_conflicting_file() {
+        let home = tempfile::tempdir().unwrap();
+        let projects = home.path().canonicalize().unwrap().join("Projects");
+        assert_eq!(agent_directory(home.path()).unwrap(), projects);
+        assert_eq!(agent_directory(home.path()).unwrap(), projects);
+        std::fs::remove_dir(&projects).unwrap();
+        std::fs::write(&projects, "").unwrap();
+        assert!(agent_directory(home.path())
+            .unwrap_err()
+            .contains("Projects"));
     }
 
     #[test]

@@ -6,18 +6,11 @@ To preview a web app, ask Codex in Comarchy to open its URL or run `comarchy bro
 
 ## Run on macOS
 
-Install Xcode Command Line Tools with the macOS 26 SDK or newer, Rust, Node.js 22.12 or newer, Git, and the Codex CLI. Sign in to Codex from Terminal before opening the workspace.
+Open the **Comarchy** installer on an Apple Silicon Mac running macOS 26 or later. It installs **Comarchy.app** in Applications and **comarchy** in `/usr/local/bin`. The app includes Codex CLI, Git, GitHub CLI, and the Android display server. Install version 1.0.1 or later once to enable in-app updates. When **Update** appears in the toolbar, select it to install the new version and restart Comarchy.
 
-Double-click `launch.command` in Finder or run `./launch.command`. It builds Comarchy when the local app sources change and opens the cached app on repeat launches. Run `./launch.command --install` to create **Comarchy Launcher** in your Applications folder. Drag that launcher to the Dock for one-click updates. If you move the checkout, run the install command again from the new location.
+Open **Settings → Permissions** and select **Allow microphone**. To work with protected files, select **Open Full Disk Access**, enable Comarchy in System Settings, then reopen it. macOS manages these permissions separately.
 
-For frontend development with live reload, run:
-
-```sh
-npm ci
-npm run tauri dev
-```
-
-Build a local Mac application with `npm run tauri build`. Cargo places the app in `src-tauri/target/release/bundle/macos/` by default. In Settings, set an absolute Codex executable path if auto-detection misses your installation. Comarchy uses your existing Codex configuration and authentication. Codex terminals launch with Full Access and trust the selected checkout.
+Comarchy uses your existing Codex configuration and sign-in. Run `comarchy codex login` if you need to sign in. Settings accepts an absolute executable path when you want to use a different Codex installation. Codex terminals use Full Access with approval prompts disabled.
 
 - Comarchy starts at home with no open terminals. Switch workspaces in the sidebar. From home or the **Folders** menu, use **Open from Folder** to open a local folder. To clone, paste a GitHub repository URL, click **Clone**, and pick the parent folder. Use **Add folder** in the sidebar to register a folder without opening a terminal. Click **+** beside a folder to start Codex there, or use its **Worktrees** menu to choose a checkout.
 - To remove several folders, click **Select** in the sidebar, then click folder names or **Select all** and choose **Remove selected**. Press **Esc** or click **Clear selection** to exit selection. The chevrons expand and collapse rows in either mode. Removing a folder closes its terminals and leaves its local files on disk.
@@ -34,7 +27,7 @@ Build a local Mac application with `npm run tauri build`. Cargo places the app i
 - Turn on **Shut down when idle** before leaving work unattended. On first use, allow Comarchy to control System Events if macOS asks. Comarchy keeps the Mac awake and waits across all its workspaces. Turns waiting for input or approval count as idle. When terminal work stops, a two-minute countdown appears next to the switch. Turn the switch off to cancel.
 - While armed, Comarchy steers active Codex turns and adds unattended instructions to new prompts. Running Output programs, setup jobs, and detected shell jobs delay shutdown. Codex terminals with unknown status block shutdown until they close or report their state. macOS can pause shutdown for unsaved work in another app.
 - Repository settings accept a setup executable with one argument per line, literal environment entries, explicit checkout-relative environment files, and a `PORT` override. Keep secrets in a Git-ignored environment file. Use **Run setup** in a stopped panel to run the setup program in that checkout.
-- Source Control runs system Git. Pull is fast-forward only. Push is separate from commit. Operations that can change an active Codex checkout require stopping its terminal first.
+- Source Control uses Git. Pull is fast-forward only. Push is separate from commit. Operations that can change an active Codex checkout require stopping its terminal first.
 
 ## Android app preview
 
@@ -52,13 +45,13 @@ comarchy android start --build-script ./build.sh --apk build/outputs/app.apk
 
 ## Comarchy Agent
 
-Open **Comarchy Agent** beside **New session**. Codex starts in the folder containing the installed Comarchy app or executable, or the checkout when launched with `launch.command`, with full access and approval prompts disabled. Hide the panel to keep it running, or use **Stop agent** to end the session.
+Open **Comarchy Agent** beside **New session**. It starts in `~/Projects` and uses that folder as the default clone destination. Hide the panel to keep it running, or use **Stop agent** to end the session. From Terminal, run `comarchy agent start`, `comarchy agent status`, or `comarchy agent stop`. Use `comarchy terminal attach comarchy-agent` to interact with its TUI.
 
 In the Workspaces sidebar, use **Select** and **Select all** to preview and clean build artifacts across repositories. Cleanup recognizes Git-ignored output directories such as Cargo `target`, Node dependencies and framework outputs, and Python caches. Review the paths and select **Clean artifacts** to remove them. The dialog shows the current repository, the percentage of repositories processed, and the result for each repository.
 
 ## Comarchy CLI
 
-Run `./launch.command --install-cli` to install `comarchy` in `~/.local/bin`, or run `./comarchy` from this checkout. The installer accepts a different directory as its second argument. If an earlier build is open, reopen it with `./launch.command` before using the CLI. The CLI starts Comarchy without a window when needed and uses the same workspaces and terminals as the desktop. Use `comarchy app show` to open the window.
+The installer adds the CLI to `/usr/local/bin`. The CLI starts Comarchy without a window when needed and uses the same workspaces and terminals as the desktop. Use `comarchy app show` to open the window.
 
 ```sh
 comarchy help
@@ -99,6 +92,18 @@ When the installed CLI cannot use the structured adapter, or a checkout has a cu
 [Codex App Server protocol](https://learn.chatgpt.com/docs/app-server) · [Codex keymaps and prompt editor](https://learn.chatgpt.com/docs/cli-customization)
 
 Windows requires separate runtime and packaging verification.
+
+## Build from source
+
+On the build Mac, install Xcode Command Line Tools with the macOS 26 SDK or newer, Rust, and Node.js 22.12 or newer. Run `npm ci`, then `npm run tauri dev` for live reload or `npm run package:macos` to create the standalone installer in `src-tauri/target/installers/`. For Developer ID distribution, set `COMARCHY_APP_SIGN_IDENTITY`, `COMARCHY_PKG_SIGN_IDENTITY`, and `COMARCHY_NOTARY_PROFILE` before building.
+
+### Publish an update
+
+1. Set the same new version in `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, and `src-tauri/tauri.conf.json`.
+2. Run `npm run package:macos` with the release signing key. Set `TAURI_SIGNING_PRIVATE_KEY_PATH` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` on another build machine. Keep that key and a backup private. Its public key must match `src-tauri/updater.pub`.
+3. Attach the `.pkg`, `-app.zip`, `-runtime.zip`, `comarchy-macos-arm64.json`, and `comarchy-macos-arm64.json.sig` to a public GitHub release tagged `v<version>` in `Adventnl/comarchy`. Set it as the latest stable release once the assets are uploaded.
+
+The updater checks the signed manifest against the app version. It reuses installed Git, GitHub CLI, and Codex when their files match, and downloads the tool archive when they change. Packaging caches the built tools on the build Mac.
 
 ## Rust backend
 

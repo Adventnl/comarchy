@@ -55,7 +55,7 @@ const notificationOptions = [
 export function PreferencesDialog({ value, onClose, onSave }: {
   value: Preferences; onClose: () => void; onSave: (value: Preferences) => void;
 }) {
-  const { settings, change, chooseExecutable, error } = usePreferencesForm(value);
+  const { settings, change, chooseExecutable, error, microphoneAllowed, requestMicrophone, openFullDiskAccess } = usePreferencesForm(value);
   return <Dialog title="Settings" onClose={onClose}>
     <form className="edit-form" onSubmit={(event) => { event.preventDefault(); onSave(settings); }}>
       <fieldset><legend>Codex</legend>
@@ -65,6 +65,14 @@ export function PreferencesDialog({ value, onClose, onSave }: {
         </div></label>
         <label className="check"><input type="checkbox" checked={settings.structured} onChange={(event) => change('structured', event.target.checked)} /> Structured session status and composer</label>
       </fieldset>
+      {/Mac/.test(navigator.platform) && <fieldset><legend>Permissions</legend>
+        <div className="joined-input">
+          <button type="button" disabled={microphoneAllowed} onClick={() => void requestMicrophone()}>
+            {microphoneAllowed ? 'Microphone allowed' : 'Allow microphone'}
+          </button>
+          <button type="button" onClick={() => void openFullDiskAccess()}>Open Full Disk Access</button>
+        </div>
+      </fieldset>}
       <fieldset><legend>Terminal</legend>
         <label className="check"><input type="checkbox" checked={settings.optionIsMeta} onChange={(event) => change('optionIsMeta', event.target.checked)} /> Use Option as Meta</label>
         <label>Multiline shortcut <select value={settings.multilineKey} onChange={(event) => change('multilineKey', event.target.value as Preferences['multilineKey'])}>

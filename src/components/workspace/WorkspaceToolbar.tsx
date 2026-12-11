@@ -6,6 +6,8 @@ import { FolderActions, type FolderActionsProps } from './FolderActions';
 import { ShutdownControl } from './ShutdownControl';
 import { useKeepAwake } from '../../hooks/useKeepAwake';
 import { Presence } from '../motion/Presence';
+import { AppUpdate } from './AppUpdate';
+import logo from '../../shared/assets/comarchy.svg';
 
 export const hasNativeTitlebarOverlay = /Mac/.test(navigator.platform);
 
@@ -86,8 +88,10 @@ export function WorkspaceToolbar({
   return <header className="window-toolbar" data-tauri-drag-region="true" aria-label="Workspace controls"
     data-android-available={showAndroid}>
     <div className="toolbar-navigation">
+      <img className="toolbar-logo" src={logo} alt="Comarchy" draggable={false} data-tauri-drag-region="true" />
       <button type="button" className="icon-button" title={sidebarLabel} aria-label={sidebarLabel}
         aria-expanded={!sidebarHidden} onClick={onToggleSidebar}><PanelLeft /></button>
+      <AppUpdate />
     </div>
     <div className="toolbar-actions">
       <div className="folders-picker" onBlur={folders.busy ? undefined : dismissOnBlur} onKeyDown={dismissOnEscape}>

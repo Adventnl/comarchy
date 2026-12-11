@@ -845,3 +845,8 @@ button.repo-disclosure:not(:disabled):not([aria-disabled='true']):active { trans
     display: none;
   }
 }
+
+.toolbar-logo { width: 25px; height: 25px; flex: none; }
+.toolbar-update { position: relative; flex: none; }
+.toolbar-update button { color: #a7c9ee; white-space: nowrap; }
+.toolbar-update .app-update-error { left: 0; right: auto; width: 235px; padding: 8px; }
