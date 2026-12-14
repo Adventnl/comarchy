@@ -9,6 +9,7 @@ use super::{
     unattended::guide,
     HasWindow, HistoryPage, HistoryThread, Observe, Status,
 };
+use crate::platform::launch_env::codex_version;
 use futures_util::future::join_all;
 use serde_json::{json, Value};
 use std::{
@@ -27,7 +28,7 @@ use tokio::{
 
 #[derive(Default)]
 pub struct CodexManager {
-    process: Mutex<Option<Server>>,
+    process: Mutex<Vec<(String, Server)>>,
     routes: Mutex<HashMap<String, Relay>>,
     unattended: Arc<AtomicBool>,
 }
@@ -171,7 +172,7 @@ impl CodexManager {
             routes.values().map(|relay| interrupt(&relay.route)),
         ));
         drop(routes);
-        process.take();
+        process.clear();
     }
 
     pub fn send(&self, id: &str, text: &str, expected_thread_id: &str) -> Result<(), String> {
@@ -333,22 +334,25 @@ impl CodexManager {
         run: impl FnOnce(&Server) -> Result<T, String>,
     ) -> Result<T, String> {
         let mut process = self.process.lock().unwrap();
-        if let Some(server) = process.as_mut() {
-            if matches!(server.child.try_wait(), Ok(None)) {
-                if server.executable == executable {
-                    return run(server);
-                }
-                if !self.routes.lock().unwrap().is_empty() {
-                    return Err(
-                        "Close live Codex terminals before switching the executable.".into(),
-                    );
-                }
-            }
+        let version = codex_version(executable)?;
+        {
+            let routes = self.routes.lock().unwrap();
+            process.retain_mut(|(running_version, server)| {
+                matches!(server.child.try_wait(), Ok(None))
+                    && ((server.executable == executable && running_version == &version)
+                        || routes
+                            .values()
+                            .any(|relay| relay.route.server_path == server.path))
+            });
         }
-        process.take();
+        if let Some((_, server)) = process.iter().find(|(running_version, server)| {
+            server.executable == executable && running_version == &version
+        }) {
+            return run(server);
+        }
         let server = Server::start(executable, None, &HashMap::new())?;
         let result = run(&server);
-        *process = Some(server);
+        process.push((version, server));
         result
     }
 }

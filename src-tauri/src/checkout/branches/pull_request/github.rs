@@ -1,6 +1,9 @@
 use crate::{
     checkout::git::read_git,
-    platform::{launch_env::system_tool, process::run_with_timeout},
+    platform::{
+        launch_env::system_tool,
+        process::{command_output, run_with_timeout},
+    },
 };
 use std::{path::Path, process::Stdio, time::Duration};
 
@@ -36,7 +39,13 @@ pub(super) fn gh(root: &Path, args: &[&str]) -> Result<String, String> {
         .env("GH_PROMPT_DISABLED", "1")
         .stdin(Stdio::null())
         .args(args);
-    run_with_timeout(&mut command, "GitHub CLI", Duration::from_secs(45))
+    let result = run_with_timeout(&mut command, "GitHub CLI", Duration::from_secs(45))?;
+    if args.starts_with(&["pr", "create"]) {
+        if let Some(output) = command_output() {
+            output(result.clone());
+        }
+    }
+    Ok(result)
 }
 
 pub(super) fn github_origin(root: &Path) -> Result<String, String> {

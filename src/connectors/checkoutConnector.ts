@@ -1,20 +1,22 @@
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import type { DragDropEvent } from '@tauri-apps/api/webview';
 import { listen } from '@tauri-apps/api/event';
 import type { BranchPage, CheckoutStatus, GitAction, PullRequest, TextReply, TreeReply } from '../shared/types/checkout';
 
+type Progress = (line: string) => void;
+
 export const checkoutConnector = {
-  switchBranch: (cwd: string, branch: string) =>
-    invoke<string>('checkout_switch_branch', { cwd, branch }),
+  switchBranch: (cwd: string, branch: string, onProgress: Progress) =>
+    invoke<string>('checkout_switch_branch', { cwd, branch, onProgress: new Channel(onProgress) }),
   branch: (cwd: string) =>
     invoke<string | null>('checkout_branch', { cwd }),
   branches: (cwd: string, query: string, offset: number) =>
     invoke<BranchPage>('checkout_branches', { cwd, query, offset }),
-  mergeBranch: (cwd: string, branch: string, base: string, name: string) =>
-    invoke<PullRequest>('checkout_pr_merge', { cwd, branch, base, name }),
-  fetchBranches: (cwd: string) =>
-    invoke<void>('checkout_fetch_branches', { cwd }),
+  mergeBranch: (cwd: string, branch: string, base: string, name: string, onProgress: Progress) =>
+    invoke<PullRequest>('checkout_pr_merge', { cwd, branch, base, name, onProgress: new Channel(onProgress) }),
+  fetchBranches: (cwd: string, onProgress: Progress) =>
+    invoke<void>('checkout_fetch_branches', { cwd, onProgress: new Channel(onProgress) }),
   watch: (cwd: string, plain: boolean) =>
     invoke<string>('checkout_watch', { cwd, plain }),
   unwatch: (cwd: string) =>
@@ -43,8 +45,8 @@ export const checkoutConnector = {
     invoke<void>('checkout_import_entries', { cwd, plain, directory, paths }),
   onFileDrop: (receive: (event: DragDropEvent) => void) =>
     getCurrentWebview().onDragDropEvent(({ payload }) => receive(payload)),
-  git: (cwd: string, action: GitAction) =>
-    invoke<TextReply>('checkout_git', { cwd, action }),
+  git: (cwd: string, action: GitAction, onProgress?: Progress) =>
+    invoke<TextReply>('checkout_git', { cwd, action, onProgress: new Channel(onProgress) }),
   onChange: (receive: (cwd: string) => void) =>
     listen<string>('checkout-changed', ({ payload }) => receive(payload)),
 };

@@ -4,11 +4,11 @@ use super::{
     CheckoutState,
 };
 use std::path::Path;
-use tauri::State;
+use tauri::{ipc::Channel, State};
 
 pub(crate) mod listing;
 pub(crate) mod pull_request;
-use crate::platform::background;
+use crate::platform::{background, process::with_command_output};
 
 const LOCAL: &str = "refs/heads/";
 const ORIGIN: &str = "refs/remotes/origin/";
@@ -55,28 +55,36 @@ fn protected(branch: &str, base: Option<&str>) -> bool {
 pub async fn checkout_fetch_branches(
     cwd: String,
     state: State<'_, CheckoutState>,
+    on_progress: Channel<String>,
 ) -> Result<(), String> {
     let state = state.inner().clone();
     background(move || {
-        let root = root_for(Path::new(&cwd))?;
-        let _mutation = state.mutate(&root, None, false)?;
-        git(
-            &root,
-            &["fetch", "--prune", "origin"],
-            false,
-            None,
-            MAX_GIT_OUTPUT,
-        )?
-        .checked(&[0])?;
-        git(
-            &root,
-            &["remote", "set-head", "origin", "--auto"],
-            false,
-            None,
-            MAX_GIT_OUTPUT,
-        )?
-        .checked(&[0])?;
-        Ok(())
+        with_command_output(
+            move |line| {
+                let _ = on_progress.send(line);
+            },
+            || {
+                let root = root_for(Path::new(&cwd))?;
+                let _mutation = state.mutate(&root, None, false)?;
+                git(
+                    &root,
+                    &["fetch", "--prune", "origin"],
+                    false,
+                    None,
+                    MAX_GIT_OUTPUT,
+                )?
+                .checked(&[0])?;
+                git(
+                    &root,
+                    &["remote", "set-head", "origin", "--auto"],
+                    false,
+                    None,
+                    MAX_GIT_OUTPUT,
+                )?
+                .checked(&[0])?;
+                Ok(())
+            },
+        )
     })
     .await
 }
@@ -86,32 +94,40 @@ pub async fn checkout_switch_branch(
     cwd: String,
     branch: String,
     state: State<'_, CheckoutState>,
+    on_progress: Channel<String>,
 ) -> Result<String, String> {
     let state = state.inner().clone();
     background(move || {
-        let root = root_for(Path::new(&cwd))?;
-        branch_name(&root, &branch)?;
-        if let Some(tree) = list_worktrees(&root, false)?
-            .into_iter()
-            .find(|tree| !tree.prunable && tree.branch.as_deref() == Some(&branch))
-        {
-            return Ok(tree.path);
-        }
-        let _mutation = state.mutate(&root, Some(&root), true)?;
-        if !super::status::get_status(&root)?.is_clean() {
-            return Err("Commit or stash your changes before switching branches.".into());
-        }
-        let local = format!("{LOCAL}{branch}");
-        let remote = format!("{ORIGIN}{branch}");
-        let mut args = vec!["switch", "--no-overwrite-ignore", "--no-guess"];
-        if revision(&root, &local).is_ok() {
-            args.extend(["--", &branch]);
-        } else {
-            revision(&root, &remote)?;
-            args.extend(["--track", "-c", &branch, &remote]);
-        }
-        git(&root, &args, false, None, MAX_GIT_OUTPUT)?.checked(&[0])?;
-        Ok(root.to_string_lossy().into_owned())
+        with_command_output(
+            move |line| {
+                let _ = on_progress.send(line);
+            },
+            || {
+                let root = root_for(Path::new(&cwd))?;
+                branch_name(&root, &branch)?;
+                if let Some(tree) = list_worktrees(&root, false)?
+                    .into_iter()
+                    .find(|tree| !tree.prunable && tree.branch.as_deref() == Some(&branch))
+                {
+                    return Ok(tree.path);
+                }
+                let _mutation = state.mutate(&root, Some(&root), true)?;
+                if !super::status::get_status(&root)?.is_clean() {
+                    return Err("Commit or stash your changes before switching branches.".into());
+                }
+                let local = format!("{LOCAL}{branch}");
+                let remote = format!("{ORIGIN}{branch}");
+                let mut args = vec!["switch", "--no-overwrite-ignore", "--no-guess"];
+                if revision(&root, &local).is_ok() {
+                    args.extend(["--", &branch]);
+                } else {
+                    revision(&root, &remote)?;
+                    args.extend(["--track", "-c", &branch, &remote]);
+                }
+                git(&root, &args, false, None, MAX_GIT_OUTPUT)?.checked(&[0])?;
+                Ok(root.to_string_lossy().into_owned())
+            },
+        )
     })
     .await
 }

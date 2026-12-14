@@ -47,7 +47,7 @@ export function SessionPanel({ session, repo, request, live, preferences, termin
   onLaunch: (mode: LaunchMode, threadId?: string | null) => void;
   onLaunchSettled: (message?: string) => void;
   onComposer: () => void;
-  onSwitchBranch: (branch: string, checkout: string | null) => Promise<boolean>;
+  onSwitchBranch: (branch: string, checkout: string | null, onProgress: (line: string) => void) => Promise<boolean>;
 }) {
   const [moveMenu, setMoveMenu] = useState(false);
   const moveButton = useRef<HTMLButtonElement>(null);
@@ -63,6 +63,8 @@ export function SessionPanel({ session, repo, request, live, preferences, termin
     useSessionPanel({ session, request, live, visible, plainFolder: repo.plainFolder, terminalFocus, requestedView, composing, codexPath: preferences.codexPath, onLaunch, onLaunchSettled, onComposer });
 
   const codex = request?.mode === 'codex';
+  const [sourceControlOpened, setSourceControlOpened] = useState(false);
+  if (tab === 'Source Control' && !sourceControlOpened) setSourceControlOpened(true);
   const question = codex && !isStopped && !hasFailed ? live?.questionRequests?.[0] : undefined;
   const copyOnly = !!request && readyKey === launchKey && !isStopped && !hasFailed
     && (request.mode === 'shell' || (codex && status === 'unknown' && !thread));
@@ -157,7 +159,7 @@ export function SessionPanel({ session, repo, request, live, preferences, termin
             }}>Move later</button>
           </Presence>
         </div>
-        <StatusDot state={displayStatus} />
+        <StatusDot state={question ? 'needsInput' : displayStatus} />
         <strong title={session.name}>{session.name}</strong>
         <span className="checkout-name" title={session.cwd}>{repo.name}</span>
       </div>
@@ -187,6 +189,8 @@ export function SessionPanel({ session, repo, request, live, preferences, termin
       {branch && <span className="branch" title={branch}><GitBranch /> <span>{branch}</span></span>}
     </div>
     <div className="session-body">
+      {question && <CodexQuestions key={question.token} id={id} request={question}
+        onAnswered={() => { if (tab === 'Terminal') terminal.current?.focus(); }} />}
       <div className="session-view" data-direction={slide.direction} id={id + '-view-0'} role="tabpanel" aria-labelledby={id + '-tab-0'} hidden={tab !== 'Terminal'}>
         {request && <div className="terminal-area">
           <Suspense fallback={null}>
@@ -194,8 +198,6 @@ export function SessionPanel({ session, repo, request, live, preferences, termin
               visible={visible && tab === 'Terminal'} focusRequest={!composing ? terminalFocus : undefined} resizeTransition={composerTransition}
               optionIsMeta={preferences.optionIsMeta} multilineKey={request.mode === 'codex' ? preferences.multilineKey : 'native'} onError={report} />
           </Suspense>
-          {question && <CodexQuestions key={question.token} id={id} request={question}
-            onAnswered={() => terminal.current?.focus()} />}
         </div>}
         {(isStopped || hasFailed) && <div className={'launch-strip' + (!request ? ' launch-empty' : '')}>
           {hasFailed
@@ -229,7 +231,7 @@ export function SessionPanel({ session, repo, request, live, preferences, termin
       </div>
       {!repo.plainFolder && <>
         <div className="session-view" data-direction={slide.direction} id={id + '-view-2'} role="tabpanel" aria-labelledby={id + '-tab-2'} hidden={tab !== 'Source Control'}>
-          {tab === 'Source Control' && <SourceControl key={session.cwd} cwd={session.cwd} />}
+          {sourceControlOpened && <SourceControl key={session.cwd} cwd={session.cwd} />}
         </div>
         <div className="session-view" data-direction={slide.direction} id={id + '-view-3'} role="tabpanel" aria-labelledby={id + '-tab-3'} hidden={tab !== 'Branches'}>
           <Branches key={session.cwd} session={session} onSwitch={onSwitchBranch} visible={tab === 'Branches' && visible}

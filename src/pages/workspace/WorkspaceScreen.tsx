@@ -359,7 +359,7 @@ export function WorkspaceScreen() {
                     onFocus={() => focusSession(session.id)}
                     onMaximize={tabbed ? undefined : () => setMaximized((value) => value === session.id ? null : session.id)}
                     onClose={() => { void closeSession(session); }}
-                    onSwitchBranch={(branch, checkout) => switchBranch(session, branch, checkout)}
+                    onSwitchBranch={(branch, checkout, onProgress) => switchBranch(session, branch, checkout, onProgress)}
                     onLaunchSettled={(message) => finishLaunch(session.id, message)}
                     onLaunch={(mode, threadId) => { void launch(session, mode, threadId); }}
                     onComposer={() => toggleComposer(session.id)} /> }];

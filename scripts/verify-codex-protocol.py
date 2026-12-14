@@ -284,7 +284,6 @@ async def run(base, port):
 
     launch_args = (
         "--sandbox", "danger-full-access", "--ask-for-approval", "never",
-        "--config", f'projects.{json.dumps(str(untrusted))}.trust_level="trusted"',
     )
     async with app_server(socket, env):
         async with unix_connect(str(socket), proxy=None) as config:

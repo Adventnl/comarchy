@@ -60,7 +60,11 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
         _ => None,
     } {
         let codex = crate::platform::launch_env::installed_codex("")?;
-        return Err(Command::new(codex).args(login_args).exec().to_string());
+        return Err(Command::new(codex)
+            .args(login_args)
+            .env("PATH", crate::platform::launch_env::gui_path())
+            .exec()
+            .to_string());
     }
     let request = Request {
         version: PROTOCOL,

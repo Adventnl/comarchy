@@ -45,7 +45,7 @@ export type GitAction =
   | { kind: 'stash'; message: string; confirmed: true }
   | { kind: 'discard'; path: string; untracked: boolean; confirmed: true }
   | { kind: 'diff'; path: string; oldPath: string | null; staged: boolean; untracked: boolean }
-  | { kind: 'commit'; message: string }
+  | { kind: 'commit' | 'prMergeMain'; message: string }
   | { kind: 'createBranch' | 'compare'; branch: string };
 
 export interface Branch {

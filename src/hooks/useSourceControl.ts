@@ -2,6 +2,7 @@ import { desktopConnector } from '../connectors/desktopConnector';
 import { useEffect, useRef, useState } from 'react';
 import { checkoutConnector } from '../connectors/checkoutConnector';
 import type { GitAction, TextReply } from '../shared/types/checkout';
+import { useGitOutput } from './useGitOutput';
 import { useCheckout } from './useCheckout';
 
 interface Detail {
@@ -10,10 +11,17 @@ interface Detail {
   diff: boolean;
 }
 
+const labels: Record<GitAction['kind'], string> = {
+  stage: 'Stage', unstage: 'Unstage', stageAll: 'Stage all', unstageAll: 'Unstage all',
+  discard: 'Discard', diff: 'Diff', commit: 'Commit', prMergeMain: 'PR & Merge into main',
+  fetch: 'Fetch', pull: 'Pull', push: 'Push', createBranch: 'Create branch', branches: 'List branches',
+  stash: 'Stash', stashPop: 'Apply stash', history: 'Commit history', compare: 'Compare branches',
+};
+
 export function useSourceControl(cwd: string) {
   const { snapshot, refresh, error: statusError, revision } = useCheckout(cwd);
   const [message, setMessage] = useState('');
-  const [feedback, setFeedback] = useState('');
+  const { output, startOutput, dismissOutput } = useGitOutput();
   const [failure, setFailure] = useState('');
   const [busy, setBusy] = useState(false);
   const [detail, setDetail] = useState<Detail>();
@@ -29,22 +37,18 @@ export function useSourceControl(cwd: string) {
     actionLock.current = true;
     setBusy(true);
     setFailure('');
-    setFeedback('');
+    const log = startOutput(labels[action.kind]);
     try {
-      const output = await checkoutConnector.git(cwd, action);
+      const reply = await checkoutConnector.git(cwd, action, log.write);
       if (result) {
-        setDetail({ ...result, reply: { ...output, text: output.text || 'No changes.' } });
+        setDetail({ ...result, reply: { ...reply, text: reply.text || 'No changes.' } });
       } else {
-        const messages: Partial<Record<GitAction['kind'], string>> = {
-          commit: 'Committed', fetch: 'Fetched', push: 'Pushed', pull: 'Pulled', createBranch: 'Branch created',
-          stash: 'Changes stashed', stashPop: 'Stash restored',
-        };
-        setFeedback(messages[action.kind] ?? '');
         refresh();
       }
+      log.finish(true, action.kind === 'prMergeMain' ? reply.text : undefined);
       return true;
     } catch (reason) {
-      setFailure(String(reason));
+      log.finish(false, String(reason));
       refresh();
       return false;
     } finally {
@@ -78,7 +82,7 @@ export function useSourceControl(cwd: string) {
       setMode(value);
     } else if (value === 'history') {
       void run({ kind: 'history' }, { title: 'Commit history', diff: false });
-    } else if (value === 'stageAll' || value === 'unstageAll') {
+    } else if (value === 'unstageAll') {
       void run({ kind: value });
     } else if (value === 'stash' || value === 'stashPop') {
       const isPop = value === 'stashPop';
@@ -88,5 +92,5 @@ export function useSourceControl(cwd: string) {
     }
   };
 
-  return { snapshot, refresh, statusError, message, setMessage, feedback, failure, busy, detail, setDetail, branches, branch, setBranch, newBranch, setNewBranch, mode, setMode, locked, run, confirm, menu };
+  return { snapshot, refresh, statusError, message, setMessage, output, dismissOutput, failure, busy, detail, setDetail, branches, branch, setBranch, newBranch, setNewBranch, mode, setMode, locked, run, confirm, menu };
 }

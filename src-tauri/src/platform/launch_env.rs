@@ -1,8 +1,12 @@
+use semver::Version;
 use std::{
+    collections::HashSet,
     env,
     ffi::{OsStr, OsString},
     path::{Path, PathBuf},
+    process::{Command, Stdio},
     sync::OnceLock,
+    time::Duration,
 };
 
 struct GuiEnvironment {
@@ -16,13 +20,9 @@ fn gui_environment() -> &'static GuiEnvironment {
     GUI_ENVIRONMENT.get_or_init(|| {
         let (login_path, editor) = login_environment();
         let mut paths = Vec::new();
-        #[cfg(target_os = "macos")]
-        if let Some(bundled) = bundled_runtime().map(|runtime| runtime.join("bin")) {
-            paths.push(bundled);
-        }
-        for path in env::var_os("PATH")
+        for path in login_path
             .iter()
-            .chain(login_path.iter())
+            .chain(env::var_os("PATH").iter())
             .flat_map(env::split_paths)
         {
             if path.is_absolute() && !paths.contains(&path) {
@@ -55,6 +55,9 @@ fn gui_environment() -> &'static GuiEnvironment {
                 .map(PathBuf::from),
             );
         }
+        if let Some(bin) = bundled_bin() {
+            paths.push(bin);
+        }
         GuiEnvironment {
             path: env::join_paths(paths)
                 .unwrap_or_else(|_| env::var_os("PATH").unwrap_or_default()),
@@ -71,7 +74,9 @@ pub(crate) fn system_tool(name: &str) -> std::process::Command {
     #[cfg(target_os = "macos")]
     {
         // Rust can use posix_spawn with an absolute executable and a child PATH override.
-        let program = env::split_paths(gui_path())
+        let program = bundled_bin()
+            .into_iter()
+            .chain(env::split_paths(gui_path()))
             .map(|directory| directory.join(name))
             .find(|path| executable(path))
             .unwrap_or_else(|| PathBuf::from(name));
@@ -93,6 +98,13 @@ fn bundled_runtime() -> Option<PathBuf> {
     }
     let runtime = macos.parent()?.join("Resources/comarchy-runtime");
     runtime.is_dir().then_some(runtime)
+}
+
+fn bundled_bin() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    return bundled_runtime().map(|runtime| runtime.join("bin"));
+    #[cfg(not(target_os = "macos"))]
+    None
 }
 
 pub fn find_shell() -> PathBuf {
@@ -122,37 +134,85 @@ pub(crate) fn installed_codex(configured: &str) -> Result<PathBuf, String> {
         }
         return Err("Set the Codex executable to an absolute path to a runnable file.".into());
     }
-    #[cfg(target_os = "macos")]
-    if let Some(path) = bundled_runtime()
-        .map(|runtime| runtime.join("codex/bin/codex"))
-        .filter(|path| executable(path))
-    {
-        return Ok(path);
-    }
     let program = if cfg!(windows) { "codex.exe" } else { "codex" };
-    let mut candidates = env::split_paths(gui_path()).map(|path| path.join(program));
-    if let Some(path) = candidates.find(|path| executable(path)) {
-        return Ok(path);
-    }
+    let mut candidates: Vec<_> = env::split_paths(gui_path())
+        .filter(|path| path.is_absolute())
+        .map(|directory| directory.join(program))
+        .collect();
     #[cfg(target_os = "macos")]
     {
         let applications = PathBuf::from("/Applications");
         let user_applications =
             env::var_os("HOME").map(|home| PathBuf::from(home).join("Applications"));
-        let bundled = [applications]
-            .into_iter()
-            .chain(user_applications)
-            .flat_map(|directory| {
-                [
-                    directory.join("Codex.app/Contents/Resources/codex"),
-                    directory.join("ChatGPT.app/Contents/Resources/codex-cli/bin/codex"),
-                ]
-            });
-        if let Some(path) = bundled.into_iter().find(|path| executable(path)) {
-            return Ok(path);
+        candidates.extend(
+            [applications]
+                .into_iter()
+                .chain(user_applications)
+                .flat_map(|directory| {
+                    [
+                        directory.join("Codex.app/Contents/Resources/codex"),
+                        directory.join("ChatGPT.app/Contents/Resources/codex-cli/bin/codex"),
+                    ]
+                }),
+        );
+    }
+    if let Some(bin) = bundled_bin() {
+        candidates.push(bin.join(program));
+    }
+    newest_codex(candidates)
+}
+
+pub(crate) fn codex_version(executable: &Path) -> Result<String, String> {
+    super::process::run_with_timeout(
+        Command::new(executable)
+            .arg("--version")
+            .stdin(Stdio::null()),
+        "Codex version check",
+        Duration::from_secs(5),
+    )
+}
+
+fn newest_codex(candidates: impl IntoIterator<Item = PathBuf>) -> Result<PathBuf, String> {
+    let mut seen = HashSet::new();
+    let mut newest: Option<(Version, PathBuf)> = None;
+    let mut first_error = None;
+    for path in candidates {
+        if !executable(&path) || !seen.insert(path.canonicalize().unwrap_or_else(|_| path.clone()))
+        {
+            continue;
+        }
+        let version = codex_version(&path).and_then(|output| {
+            output
+                .lines()
+                .filter_map(|line| line.trim().strip_prefix("codex-cli "))
+                .find_map(|version| Version::parse(version.trim()).ok())
+                .ok_or_else(|| "Codex returned an unrecognized version.".into())
+        });
+        match version {
+            Ok(version) => {
+                if newest
+                    .as_ref()
+                    .is_none_or(|(current, _)| version.cmp_precedence(current).is_gt())
+                {
+                    newest = Some((version, path));
+                }
+            }
+            Err(error) => {
+                first_error.get_or_insert_with(|| format!("{}: {error}", path.display()));
+            }
         }
     }
-    Err("Codex CLI was not found. Install it or set its executable path in Settings.".into())
+    if let Some((_, path)) = newest {
+        return Ok(path);
+    }
+    Err(match first_error {
+        Some(error) => format!(
+            "Could not detect a working Codex CLI. {error} Set its executable path in Settings."
+        ),
+        None => {
+            "Codex CLI was not found. Install it or set its executable path in Settings.".into()
+        }
+    })
 }
 
 fn executable(path: &Path) -> bool {
@@ -244,4 +304,48 @@ pub(crate) fn gui_editor() -> impl Iterator<Item = (&'static str, &'static OsStr
         .editor
         .iter()
         .filter_map(|(name, value)| env::var_os(name).is_none().then_some((*name, value)))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    fn write_cli(path: &Path, output: &str, status: u8) {
+        fs::write(
+            path,
+            format!("#!/bin/sh\nprintf '%s\\n' '{output}'\nexit {status}\n"),
+        )
+        .unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn auto_detection_follows_installed_versions_across_launches() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = directory.path().join("first");
+        let second = directory.path().join("second");
+        let broken = directory.path().join("broken");
+        let candidates = || [first.clone(), second.clone(), broken.clone()];
+
+        write_cli(&first, "codex-cli 1.7.9", 0);
+        write_cli(&second, "codex-cli 1.7.10", 0);
+        write_cli(&broken, "codex-cli 99.0.0", 1);
+        assert_eq!(newest_codex(candidates()).unwrap(), second);
+
+        write_cli(&first, "codex-cli 1.7.10-rc.1", 0);
+        assert_eq!(newest_codex(candidates()).unwrap(), second);
+
+        write_cli(&first, "codex-cli 1.7.11", 0);
+        assert_eq!(newest_codex(candidates()).unwrap(), first);
+
+        write_cli(&first, "unrecognized version", 0);
+        assert_eq!(newest_codex(candidates()).unwrap(), second);
+        fs::remove_file(&second).unwrap();
+        assert!(newest_codex(candidates())
+            .unwrap_err()
+            .contains("unrecognized version"));
+
+        assert_eq!(installed_codex(broken.to_str().unwrap()).unwrap(), broken);
+    }
 }

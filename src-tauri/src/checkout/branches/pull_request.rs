@@ -3,10 +3,11 @@ mod summary;
 
 use super::{current_branch, protected, LOCAL, ORIGIN};
 use crate::checkout::{
-    git::{git, git_path, read_git, revision, root_for, MAX_GIT_OUTPUT},
+    git::{git, git_path, index_lock, read_git, revision, root_for, MAX_GIT_OUTPUT},
     status::get_status,
     CheckoutState,
 };
+use crate::platform::process::command_output;
 use serde::{Deserialize, Serialize};
 use std::{
     io::Write,
@@ -37,6 +38,20 @@ pub struct PullRequest {
     is_cross_repository: bool,
     #[serde(default, skip_deserializing)]
     cleanup_error: Option<String>,
+}
+
+impl PullRequest {
+    pub(crate) fn merge_status(&self) -> String {
+        if self.state == "MERGED" {
+            format!("Merged PR #{} into main", self.number)
+        } else {
+            format!(
+                "PR #{} is {}. Check merge status on GitHub.",
+                self.number,
+                self.state.to_lowercase()
+            )
+        }
+    }
 }
 
 fn json<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, String> {
@@ -80,6 +95,7 @@ impl Target<'_> {
     fn merge_strategy(
         &self,
         github: &impl Fn(&[&str]) -> Result<String, String>,
+        require_default: bool,
     ) -> Result<&'static str, String> {
         let remote: RemoteRepository = json(&github(&[
             "repo",
@@ -89,7 +105,7 @@ impl Target<'_> {
             "defaultBranchRef,mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed",
         ])?)?;
         let base = remote.default_branch_ref.name;
-        if base != self.expected_base {
+        if require_default && base != self.expected_base {
             return Err(format!(
                 "The GitHub default branch is {base}. Fetch branches and try again."
             ));
@@ -113,9 +129,14 @@ impl Target<'_> {
             .unwrap_or(self.branch)
     }
 
-    fn commit_checkout(&self, root: &Path) -> Result<String, String> {
-        let status = get_status(root)?;
-        if status.changes.iter().any(|change| change.conflict) {
+    fn check_checkout(root: &Path) -> Result<(), String> {
+        if index_lock(root)?.exists() {
+            return Err("Git is using an index lock. Wait for it to finish and try again.".into());
+        }
+        if !read_git(root, &["ls-files", "--unmerged"])?
+            .bytes
+            .is_empty()
+        {
             return Err("Resolve conflicts before opening a pull request.".into());
         }
         let git_dir = git_path(root, "--absolute-git-dir")?;
@@ -125,20 +146,38 @@ impl Target<'_> {
             "REVERT_HEAD",
             "rebase-merge",
             "rebase-apply",
+            "sequencer",
         ];
         if in_progress.iter().any(|state| git_dir.join(state).exists()) {
             return Err(
                 "Finish the in-progress Git operation before opening a pull request.".into(),
             );
         }
-        if !status.is_clean() {
+        Ok(())
+    }
+
+    fn commit_checkout(&self, root: &Path, message: &str) -> Result<String, String> {
+        Self::check_checkout(root)?;
+        if !get_status(root)?.is_clean() {
             write_git(root, &["add", "-A", "--", "."])?;
             if current_branch(root)?.as_deref() != Some(self.branch) {
                 return Err(
                     "The current branch changed. Review the staged files and try again.".into(),
                 );
             }
-            write_git(root, &["commit", "-m", &format!("Update {}", self.name())])?;
+            if !git(
+                root,
+                &["diff", "--cached", "--quiet", "--"],
+                true,
+                None,
+                4096,
+            )?
+            .checked(&[0, 1])?
+            .status
+            .success()
+            {
+                write_git(root, &["commit", "-m", message])?;
+            }
         }
         revision(root, "HEAD")
     }
@@ -261,25 +300,70 @@ fn publish(
     github: impl Fn(&[&str]) -> Result<String, String>,
     summary: impl FnOnce(&str, &str) -> Result<String, String>,
 ) -> Result<PullRequest, String> {
+    let _mutation = state.mutate(root, None, false)?;
+    if current_branch(root)?.as_deref() != Some(target.branch)
+        || protected(target.branch, Some(target.expected_base))
+    {
+        return Err("Select a feature branch to open a pull request.".into());
+    }
+    let strategy = target.merge_strategy(&github, true)?;
+    let (base_sha, refspec) = fetch_base(root, target.expected_base)?;
+    let head = target.commit_checkout(root, &format!("Update {}", target.name()))?;
+    let pr = publish_head(root, target, &base_sha, &head, strategy, &github, summary)?;
+    Ok(finish_merge(root, target.branch, &head, &refspec, pr))
+}
+
+fn fetch_base(root: &Path, base: &str) -> Result<(String, String), String> {
+    let base_ref = format!("{ORIGIN}{base}");
+    let refspec = format!("+{LOCAL}{base}:{base_ref}");
+    let args = ["fetch", "origin", &refspec];
+    if let Err(error) = write_git(root, &args) {
+        let result = if error.contains("curl 52") {
+            if let Some(output) = command_output() {
+                output(format!(
+                    "Origin closed the connection. Retrying fetch of origin/{base}…"
+                ));
+            }
+            write_git(root, &args)
+        } else {
+            Err(error)
+        };
+        result.map_err(|error| {
+            format!("Could not fetch origin/{base}. Retry PR & Merge.\n{error}")
+        })?;
+    }
+    Ok((revision(root, &base_ref)?, refspec))
+}
+
+fn publish_head(
+    root: &Path,
+    target: Target<'_>,
+    base_sha: &str,
+    head: &str,
+    strategy: &str,
+    github: &impl Fn(&[&str]) -> Result<String, String>,
+    summary: impl FnOnce(&str, &str) -> Result<String, String>,
+) -> Result<PullRequest, String> {
     let Target {
         repo,
         branch,
         expected_base: base,
         ..
     } = target;
-    let _mutation = state.mutate(root, None, false)?;
-    if current_branch(root)?.as_deref() != Some(branch) || protected(branch, Some(base)) {
-        return Err("Select a feature branch to open a pull request.".into());
-    }
-    let strategy = target.merge_strategy(&github)?;
-    let base_ref = format!("{ORIGIN}{base}");
-    let refspec = format!("+{LOCAL}{base}:{base_ref}");
-    write_git(root, &["fetch", "origin", &refspec])?;
-    let base_sha = revision(root, &base_ref)?;
-    let head = target.commit_checkout(root)?;
-    let mut existing = find_pr(&github, repo, base, branch, &head)?;
+    let mut existing = find_pr(github, repo, base, branch, head)?;
     if let Some(pr) = existing.take_if(|pr| pr.state == "MERGED") {
-        return Ok(finish_merge(root, branch, &head, &refspec, pr));
+        return Ok(pr);
+    }
+    let merge = git(
+        root,
+        &["merge-tree", "--write-tree", "--quiet", base_sha, head],
+        true,
+        None,
+        4096,
+    )?
+    .checked(&[0, 1])?;
+    if !merge.status.success() {
+        return Err(format!("Merge conflicts with origin/{base}. Update {branch}, resolve the conflicts, and retry."));
     }
     let count = read_git(
         root,
@@ -300,7 +384,7 @@ fn publish(
         Draft::Existing(pr)
     } else {
         let mut file = tempfile::NamedTempFile::new().map_err(|error| error.to_string())?;
-        file.write_all(summary(&base_sha, &head)?.as_bytes())
+        file.write_all(summary(base_sha, head)?.as_bytes())
             .map_err(|error| error.to_string())?;
         Draft::New(file)
     };
@@ -325,13 +409,99 @@ fn publish(
     )?;
     let pr = match draft {
         Draft::Existing(pr) => pr,
-        Draft::New(body) => target.create_pr(root, &head, count, body.path(), &github)?,
+        Draft::New(body) => target.create_pr(root, head, count, body.path(), github)?,
     };
     if pr.state == "MERGED" {
-        return Ok(finish_merge(root, branch, &head, &refspec, pr));
+        return Ok(pr);
     }
-    let result = target.merge_pr(pr, &head, strategy, &github)?;
-    Ok(finish_merge(root, branch, &head, &refspec, result))
+    target.merge_pr(pr, head, strategy, github)
+}
+
+const STAGED_BRANCH_PREFIX: &str = "comarchy/changes/";
+
+pub(crate) fn merge_changes_into_main(
+    state: &CheckoutState,
+    root: &Path,
+    message: &str,
+) -> Result<PullRequest, String> {
+    let repo = github::github_origin(root)?;
+    publish_main_changes(state, root, &repo, message, |args| github::gh(root, args))
+}
+
+fn publish_main_changes(
+    state: &CheckoutState,
+    root: &Path,
+    repo: &str,
+    message: &str,
+    github: impl Fn(&[&str]) -> Result<String, String>,
+) -> Result<PullRequest, String> {
+    let _mutation = state.mutate(root, None, false)?;
+    let current = current_branch(root)?.ok_or("Check out main before using PR & Merge.")?;
+    if current != "main" && !current.starts_with(STAGED_BRANCH_PREFIX) {
+        return Err("Check out main before using PR & Merge.".into());
+    }
+    Target::check_checkout(root)?;
+    let dirty = !get_status(root)?.is_clean();
+    let message = message.trim();
+    if dirty && message.is_empty() {
+        return Err("Enter a commit message.".into());
+    }
+    if current == "main" && !dirty {
+        return Err("There are no changes to commit.".into());
+    }
+    let branch = if current == "main" {
+        format!("{STAGED_BRANCH_PREFIX}{}", uuid::Uuid::new_v4().simple())
+    } else {
+        current.clone()
+    };
+    let target = Target {
+        repo,
+        branch: &branch,
+        expected_base: "main",
+        session_name: message,
+    };
+    let strategy = target.merge_strategy(&github, false)?;
+    let (base_sha, _) = fetch_base(root, "main")?;
+    if current_branch(root)?.as_deref() != Some(&current) {
+        return Err("The current branch changed. Review your changes and try again.".into());
+    }
+    if current == "main" {
+        let ancestor = git(
+            root,
+            &["merge-base", "--is-ancestor", "HEAD", &base_sha],
+            true,
+            None,
+            4096,
+        )?
+        .checked(&[0, 1])?;
+        if !ancestor.status.success() {
+            return Err("Local main contains commits missing from origin/main. Move those commits to a feature branch first.".into());
+        }
+        // The new branch starts at the current commit, so staged and unstaged edits carry over.
+        write_git(root, &["switch", "-c", &branch])?;
+    }
+    let head = target.commit_checkout(root, message)?;
+    publish_head(
+        root,
+        target,
+        &base_sha,
+        &head,
+        strategy,
+        &github,
+        |base, head| {
+            let log = read_git(
+                root,
+                &[
+                    "log",
+                    "--max-count=30",
+                    "--format=- %s",
+                    &format!("{base}..{head}"),
+                    "--",
+                ],
+            )?;
+            Ok(log.text())
+        },
+    )
 }
 
 pub(crate) fn merge_current_branch(

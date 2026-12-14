@@ -7,7 +7,7 @@ use crate::{
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use std::{path::Path, sync::mpsc, time::Duration};
-use tauri::{AppHandle, Manager};
+use tauri::{ipc::Channel, AppHandle, Manager};
 
 pub(super) async fn dispatch(app: &AppHandle, command: &str, p: &Params) -> Result<Value, String> {
     let session = p.optional::<String>("session")?;
@@ -26,6 +26,7 @@ pub(super) async fn dispatch(app: &AppHandle, command: &str, p: &Params) -> Resu
     let branch = || p.required::<String>("branch");
     let path = || p.required::<String>("path");
     let confirmed = || p.flag("yes");
+    let progress = || Channel::new(|_| Ok(()));
     match command {
         "clean" => value(
             checkout::clean::clean(
@@ -46,7 +47,9 @@ pub(super) async fn dispatch(app: &AppHandle, command: &str, p: &Params) -> Resu
             )
             .await?,
         ),
-        "branch fetch" => value(checkout::branches::checkout_fetch_branches(cwd, checkout).await?),
+        "branch fetch" => {
+            value(checkout::branches::checkout_fetch_branches(cwd, checkout, progress()).await?)
+        }
         "branch switch" => {
             let branch = branch()?;
             if let Some(id) = &session {
@@ -59,7 +62,8 @@ pub(super) async fn dispatch(app: &AppHandle, command: &str, p: &Params) -> Resu
                     terminals::stop_terminal(app.clone(), id.clone(), false, Some(true)).await?;
                 }
             }
-            let cwd = checkout::branches::checkout_switch_branch(cwd, branch, checkout).await?;
+            let cwd = checkout::branches::checkout_switch_branch(cwd, branch, checkout, progress())
+                .await?;
             if let Some(id) = session {
                 let app = app.clone();
                 return value(
@@ -76,8 +80,15 @@ pub(super) async fn dispatch(app: &AppHandle, command: &str, p: &Params) -> Resu
             let branch = branch()?;
             let name = p.optional("name")?.unwrap_or_else(|| branch.clone());
             value(
-                commands::checkout_pr_merge(app.clone(), cwd, branch, p.required("base")?, name)
-                    .await?,
+                commands::checkout_pr_merge(
+                    app.clone(),
+                    cwd,
+                    branch,
+                    p.required("base")?,
+                    name,
+                    progress(),
+                )
+                .await?,
             )
         }
         "worktree list" => {
@@ -204,7 +215,7 @@ pub(super) async fn dispatch(app: &AppHandle, command: &str, p: &Params) -> Resu
                 "branch create" => GitAction::CreateBranch { branch: branch()? },
                 _ => return Err(format!("Unknown command {command:?}.")),
             };
-            value(checkout::actions::checkout_git(cwd, action, checkout).await?)
+            value(checkout::actions::checkout_git(cwd, action, checkout, progress()).await?)
         }
     }
 }

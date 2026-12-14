@@ -4,7 +4,7 @@ use crate::{
         CheckoutState,
     },
     codex::{CodexManager, HistoryPage, HistoryThread},
-    platform::{background, launch_env::installed_codex},
+    platform::{background, launch_env::installed_codex, process::with_command_output},
     workspace::{Config, WorkspaceStore},
 };
 use serde::{Deserialize, Serialize};
@@ -221,15 +221,23 @@ pub(super) async fn checkout_pr_merge(
     branch: String,
     base: String,
     name: String,
+    on_progress: Channel<String>,
 ) -> Result<PullRequest, String> {
     let state = app.state::<CheckoutState>().inner().clone();
     let configured = app
         .state::<WorkspaceStore>()
         .read(|config| config.preferences.codex_path.clone());
     background(move || {
-        merge_current_branch(&state, Path::new(&cwd), &branch, &base, &name, || {
-            installed_codex(&configured)
-        })
+        with_command_output(
+            move |line| {
+                let _ = on_progress.send(line);
+            },
+            || {
+                merge_current_branch(&state, Path::new(&cwd), &branch, &base, &name, || {
+                    installed_codex(&configured)
+                })
+            },
+        )
     })
     .await
 }

@@ -4,6 +4,7 @@ import type { Change } from '../../shared/types/checkout';
 import { checkoutFileName } from '../../shared/utils/files';
 import { ChangeMark } from './ChangeMark';
 import { CodeView } from './CodeView';
+import { GitConsole } from './GitConsole';
 import { FileIcon } from './FileIcon';
 import { Presence } from '../motion/Presence';
 import '../../shared/styles/checkout.css';
@@ -16,7 +17,17 @@ const groups = [
 ];
 
 export function SourceControl({ cwd }: { cwd: string }) {
-  const { snapshot, refresh, statusError, message, setMessage, feedback, failure, busy, detail, setDetail, branches, branch, setBranch, newBranch, setNewBranch, mode, setMode, locked, run, confirm, menu } = useSourceControl(cwd);
+  const { snapshot, refresh, statusError, message, setMessage, output, dismissOutput, failure, busy, detail, setDetail, branches, branch, setBranch, newBranch, setNewBranch, mode, setMode, locked, run, confirm, menu } = useSourceControl(cwd);
+
+  const onMain = snapshot?.branch === 'main';
+  const prBranch = snapshot?.branch?.startsWith('comarchy/changes/');
+  const hasChanges = !!(snapshot?.changes.length || snapshot?.truncated);
+  const hasConflicts = snapshot?.changes.some((file) => file.conflict);
+  const prDisabled = locked || hasConflicts || (onMain && !hasChanges) || (hasChanges && !message.trim());
+  const submitPr = () => {
+    if (prDisabled) return;
+    void run({ kind: 'prMergeMain', message }).then((success) => { if (success) setMessage(''); });
+  };
 
   return <div className="checkout-view" aria-busy={busy}>
     <div className="checkout-toolbar">
@@ -35,14 +46,17 @@ export function SourceControl({ cwd }: { cwd: string }) {
     </div>
     <form className="checkout-toolbar checkout-form" onSubmit={(event) => {
       event.preventDefault();
-      if (!message.trim() || locked) return;
+      if (onMain) return;
+      if (!message.trim() || locked || hasConflicts) return;
       void run({ kind: 'commit', message }).then((success) => { if (success) setMessage(''); });
     }}>
       <input aria-label="Commit message" placeholder="Commit message" value={message} onChange={(event) => setMessage(event.target.value)} />
-      <button type="submit" disabled={locked || !message.trim() || !snapshot?.changes.some((file) => file.staged && !file.conflict)}>Commit</button>
+      <button type="button" disabled={locked || !snapshot?.changes.some((file) => file.unstaged || file.untracked) && !snapshot?.truncated}
+        onClick={() => void run({ kind: 'stageAll' })}>Stage all</button>
+      {!onMain && <button type="submit" disabled={locked || hasConflicts || !message.trim() || !snapshot?.changes.some((file) => file.staged)}>Commit</button>}
+      {(onMain || prBranch) && <button type="button" disabled={prDisabled} onClick={submitPr}>PR &amp; Merge into main</button>}
       <select aria-label="Git actions" value="" onChange={(event) => menu(event.target.value)}>
         <option value="" disabled>Actions</option>
-        <option value="stageAll" disabled={locked}>Stage all</option>
         <option value="unstageAll" disabled={locked}>Unstage all</option>
         <option value="createBranch" disabled={locked}>Create branch</option>
         <option value="compare">Compare branches</option>
@@ -77,49 +91,51 @@ export function SourceControl({ cwd }: { cwd: string }) {
     </Presence>
     {snapshot?.locked && <div className="checkout-note" role="status">Git is using an index lock. Wait for it to finish.</div>}
     {(failure || statusError) && <div className="checkout-note checkout-failure" role="alert">{failure || statusError}</div>}
-    {feedback && <div className="checkout-note motion-reveal" role="status" key={feedback}>{feedback}</div>}
-    <div className={'checkout-split' + (detail ? ' checkout-has-detail' : '')}>
-      <div className="checkout-list" aria-label="Changed files">
-        {snapshot?.changes.length === 0 && !snapshot.truncated && <div className="checkout-note">Working tree clean</div>}
-        {snapshot?.truncated && <div className="checkout-note">Some changed paths could not be shown</div>}
-        {groups.map(({ name, filter, staged }) => {
-          const files = snapshot?.changes.filter(filter);
-          if (!files?.length) return null;
-          return <section key={name} aria-label={name}>
-            <h4 className="checkout-section">{name} <span>{files.length}</span></h4>
-            {files.map((file) => <div key={file.path} className="checkout-change">
-              <button type="button" className="checkout-file" title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
-                onClick={() => void run({ kind: 'diff', path: file.path, oldPath: file.oldPath, staged, untracked: file.untracked },
-                  { title: (staged ? 'Staged · ' : '') + file.path, diff: true })}>
-                <FileIcon entry={{ name: file.path, path: file.path, directory: false, symlink: false }} />
-                <span className="checkout-file-name">{checkoutFileName(file.path)}</span>
-                {file.path.includes('/') && <span className="checkout-path">{file.path.slice(0, file.path.lastIndexOf('/'))}</span>}
-                <ChangeMark change={file} />
-              </button>
-              {!staged && !file.conflict && <button type="button" className="icon-button" disabled={locked}
-                title={file.untracked ? 'Discard file' : 'Restore file'}
-                aria-label={(file.untracked ? 'Discard ' : 'Restore ') + file.path}
-                onClick={() => void confirm(file.untracked ? `Permanently delete ${file.path}?` : `Discard unstaged changes to ${file.path}?`, file.untracked ? 'Delete file' : 'Restore file').then((approved) => {
-                  if (approved) void run({ kind: 'discard', path: file.path, untracked: file.untracked, confirmed: true });
-                })}><X /></button>}
-              <button type="button" className="icon-button" disabled={locked} title={staged ? 'Unstage' : file.conflict ? 'Stage resolution' : 'Stage'}
-                aria-label={(staged ? 'Unstage ' : 'Stage ') + file.path}
-                onClick={() => void run({ kind: staged ? 'unstage' : 'stage', path: file.path, oldPath: file.oldPath })}>{staged ? <Minus /> : <Plus />}</button>
-            </div>)}
-          </section>;
-        })}
+    <div className="checkout-console-layout" data-console={!!output}>
+      <div className={'checkout-split' + (detail ? ' checkout-has-detail' : '')}>
+        <div className="checkout-list" aria-label="Changed files">
+          {snapshot?.changes.length === 0 && !snapshot.truncated && <div className="checkout-note">Working tree clean</div>}
+          {snapshot?.truncated && <div className="checkout-note">Some changed paths could not be shown</div>}
+          {groups.map(({ name, filter, staged }) => {
+            const files = snapshot?.changes.filter(filter);
+            if (!files?.length) return null;
+            return <section key={name} aria-label={name}>
+              <h4 className="checkout-section">{name} <span>{files.length}</span></h4>
+              {files.map((file) => <div key={file.path} className="checkout-change">
+                <button type="button" className="checkout-file" title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
+                  onClick={() => void run({ kind: 'diff', path: file.path, oldPath: file.oldPath, staged, untracked: file.untracked },
+                    { title: (staged ? 'Staged · ' : '') + file.path, diff: true })}>
+                  <FileIcon entry={{ name: file.path, path: file.path, directory: false, symlink: false }} />
+                  <span className="checkout-file-name">{checkoutFileName(file.path)}</span>
+                  {file.path.includes('/') && <span className="checkout-path">{file.path.slice(0, file.path.lastIndexOf('/'))}</span>}
+                  <ChangeMark change={file} />
+                </button>
+                {!staged && !file.conflict && <button type="button" className="icon-button" disabled={locked}
+                  title={file.untracked ? 'Discard file' : 'Restore file'}
+                  aria-label={(file.untracked ? 'Discard ' : 'Restore ') + file.path}
+                  onClick={() => void confirm(file.untracked ? `Permanently delete ${file.path}?` : `Discard unstaged changes to ${file.path}?`, file.untracked ? 'Delete file' : 'Restore file').then((approved) => {
+                    if (approved) void run({ kind: 'discard', path: file.path, untracked: file.untracked, confirmed: true });
+                  })}><X /></button>}
+                <button type="button" className="icon-button" disabled={locked} title={staged ? 'Unstage' : file.conflict ? 'Stage resolution' : 'Stage'}
+                  aria-label={(staged ? 'Unstage ' : 'Stage ') + file.path}
+                  onClick={() => void run({ kind: staged ? 'unstage' : 'stage', path: file.path, oldPath: file.oldPath })}>{staged ? <Minus /> : <Plus />}</button>
+              </div>)}
+            </section>;
+          })}
+        </div>
+        <Presence open={!!detail} variant="pane" className="checkout-detail-pane">
+          {detail && <section className="checkout-detail" aria-label={detail.title}>
+            <div className="checkout-detail-header">
+              <span title={detail.title}>{detail.title}</span>
+              <button type="button" className="icon-button" title="Close details" aria-label="Close details" onClick={() => setDetail(undefined)}><X /></button>
+            </div>
+            <div className="checkout-preview-content motion-reveal" key={detail.title}>
+              <CodeView reply={detail.reply} diff={detail.diff} />
+            </div>
+          </section>}
+        </Presence>
       </div>
-      <Presence open={!!detail} variant="pane" className="checkout-detail-pane">
-        {detail && <section className="checkout-detail" aria-label={detail.title}>
-          <div className="checkout-detail-header">
-            <span title={detail.title}>{detail.title}</span>
-            <button type="button" className="icon-button" title="Close details" aria-label="Close details" onClick={() => setDetail(undefined)}><X /></button>
-          </div>
-          <div className="checkout-preview-content motion-reveal" key={detail.title}>
-            <CodeView reply={detail.reply} diff={detail.diff} />
-          </div>
-        </section>}
-      </Presence>
+      {output && <GitConsole key={output.startedAt} output={output} onDismiss={dismissOutput} />}
     </div>
   </div>;
 }

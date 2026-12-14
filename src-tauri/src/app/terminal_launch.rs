@@ -32,7 +32,7 @@ pub(super) enum Mode {
     Setup,
 }
 
-const MAX_TERMINALS: usize = 6;
+const MAX_TERMINALS: usize = 10;
 pub(super) const AGENT_ID: &str = "comarchy-agent";
 
 #[derive(Deserialize)]
@@ -240,9 +240,9 @@ fn check_launch(
             return Err("Start a new Codex conversation in Comarchy Agent.".into());
         }
     } else if sessions.keys().filter(|id| id.as_str() != AGENT_ID).count() >= MAX_TERMINALS {
-        return Err(
-            "Stop a terminal before opening another. Six terminals can run at once.".into(),
-        );
+        return Err(format!(
+            "Stop a terminal before opening another. {MAX_TERMINALS} terminals can run at once."
+        ));
     }
     Ok(())
 }
@@ -450,12 +450,6 @@ fn configure_codex(
         "never".into(),
         "--config".into(),
         crate::codex::DEFAULT_MODE_QUESTIONS.into(),
-        "--config".into(),
-        format!(
-            "projects.{}.trust_level=\"trusted\"",
-            serde_json::json!(launch.cwd)
-        )
-        .into(),
     ]);
     let route = if preferences.structured && launch.env.is_empty() {
         let handle = app.clone();

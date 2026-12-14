@@ -353,7 +353,7 @@ export function useWorkspace() {
         if (!previous.workspaces.some((item) => item.id === workspaceId && item.repositories.some((itemRepo) => itemRepo.id === repo.id))) {
           throw new Error('Open a folder in this workspace first.');
         }
-        if (previous.sessions.filter((item) => item.workspaceId === workspaceId).length >= 6) {
+        if (previous.sessions.filter((item) => item.workspaceId === workspaceId).length >= 10) {
           throw new Error('Close a session to make room in this workspace.');
         }
         const sessions = groupsForInsert(previous.sessions, session, after);
@@ -467,7 +467,7 @@ export function useWorkspace() {
     setComposing((previous) => previous === session.id ? null : previous);
   }
 
-  async function switchBranch(session: Session, branch: string, checkout: string | null) {
+  async function switchBranch(session: Session, branch: string, checkout: string | null, onProgress: (line: string) => void) {
     if (starting.current.has(session.id)) throw new Error('Wait for the terminal to finish opening.');
     starting.current.add(session.id);
     try {
@@ -476,7 +476,7 @@ export function useWorkspace() {
         title: 'Switch branch', kind: 'warning', okLabel: 'Switch branch', cancelLabel: 'Cancel',
       })) return false;
       if (running) await stopSession(session);
-      const cwd = await checkoutConnector.switchBranch(session.cwd, branch);
+      const cwd = await checkoutConnector.switchBranch(session.cwd, branch, onProgress);
       if (cwd !== session.cwd) await changeCheckout(session, cwd);
       const repo = workspace?.repositories.find((item) => item.id === session.repoId);
       if (repo && checkout !== session.cwd) void refreshTrees(repo);

@@ -3,10 +3,10 @@ use super::{
     paths::{if_confirmed, inside, relative},
     CheckoutState,
 };
-use crate::platform::background;
+use crate::platform::{background, process::with_command_output};
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
-use tauri::State;
+use tauri::{ipc::Channel, State};
 
 #[derive(Deserialize)]
 #[serde(
@@ -37,6 +37,9 @@ pub enum GitAction {
         untracked: bool,
     },
     Commit {
+        message: String,
+    },
+    PrMergeMain {
         message: String,
     },
     Fetch,
@@ -129,6 +132,13 @@ pub(super) fn perform_git(
                 return Err("Enter a commit message.".into());
             }
             run_write(&["commit", "-m", &message], false)
+        }
+        PrMergeMain { message } => {
+            let pr = super::branches::pull_request::merge_changes_into_main(state, root, &message)?;
+            Ok(GitReply {
+                text: pr.merge_status(),
+                truncated: false,
+            })
         }
         Fetch => run_write(&["fetch"], false),
         Pull { confirmed } => {
@@ -292,7 +302,16 @@ pub async fn checkout_git(
     cwd: String,
     action: GitAction,
     state: State<'_, CheckoutState>,
+    on_progress: Channel<String>,
 ) -> Result<GitReply, String> {
     let state = state.inner().clone();
-    background(move || perform_git(&state, &root_for(Path::new(&cwd))?, action)).await
+    background(move || {
+        with_command_output(
+            move |line| {
+                let _ = on_progress.send(line);
+            },
+            || perform_git(&state, &root_for(Path::new(&cwd))?, action),
+        )
+    })
+    .await
 }

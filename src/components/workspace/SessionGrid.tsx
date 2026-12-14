@@ -18,7 +18,8 @@ export function terminalRows(count: number, width: number, layout: 'wide' | 'tal
   if (layout === 'tall' || width < 910) {
     return Array.from({ length: Math.ceil(count / 2) }, (_, row) => Math.min(2, count - row * 2));
   }
-  return count <= 3 ? [3] : [3, count - 3];
+  const rows = Math.ceil(count / 3);
+  return Array.from({ length: rows }, (_, row) => Math.ceil((count - row) / rows));
 }
 
 function positions(weights: number[]) {

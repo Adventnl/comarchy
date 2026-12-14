@@ -16,7 +16,8 @@ export function SessionTabs({ sessions, states, active, onSelect }: {
 
   return <div ref={list} className="workspace-tabs" role="tablist" aria-label="Terminal sessions">
     {sessions.map(({ id, name, cwd }, index) => {
-      const status = states[id]?.status ?? 'idle';
+      const live = states[id];
+      const status = live?.questionRequests?.length ? 'needsInput' : live?.status ?? 'idle';
       return <button type="button" role="tab" key={id} id={'workspace-tab-' + id}
         aria-selected={active === id} aria-controls={'workspace-session-' + id}
         title={cwd + ' · ' + statusLabel[status]} tabIndex={active === id ? 0 : -1}

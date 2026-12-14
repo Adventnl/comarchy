@@ -158,3 +158,214 @@ fn cleanup_prunes_the_tracking_ref_when_github_already_deleted_the_branch() {
     assert!(revision(&root, "refs/heads/feature").is_err());
     assert_eq!(revision(&root, "HEAD").unwrap(), head);
 }
+
+#[test]
+fn source_control_commits_all_changes_off_main_and_retries_the_same_pr() {
+    let (temp, root) = fixture();
+    let remote = temp.path().join("origin.git");
+    run(&root, &["init", "--bare", remote.to_str().unwrap()]);
+    std::fs::write(root.join("tracked"), "initial").unwrap();
+    run(&root, &["add", "tracked"]);
+    run(&root, &["commit", "-m", "Initial"]);
+    let main = revision(&root, "HEAD").unwrap();
+    run(
+        &root,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    run(&root, &["push", "origin", "main"]);
+
+    std::fs::write(root.join("tracked"), "staged").unwrap();
+    run(&root, &["add", "tracked"]);
+    std::fs::write(root.join("tracked"), "latest").unwrap();
+    std::fs::write(root.join("untracked"), "new").unwrap();
+
+    let pr_state = Cell::new(None);
+    let allow_merge = Cell::new(false);
+    let github = |args: &[&str]| {
+        let details = |state| {
+            serde_json::json!({
+                "number": 5, "url": "https://github.com/example/project/pull/5",
+                "state": state, "isCrossRepository": false,
+                "headRefOid": revision(&root, "HEAD").unwrap()
+            })
+        };
+        let response = match &args[..2] {
+            ["repo", "view"] => serde_json::json!({
+                "defaultBranchRef": {"name": "main"}, "mergeCommitAllowed": true,
+                "squashMergeAllowed": false, "rebaseMergeAllowed": false
+            }),
+            ["pr", "list"] => {
+                serde_json::Value::Array(pr_state.get().map(details).into_iter().collect())
+            }
+            ["pr", "create"] => {
+                assert!(args.windows(2).any(|pair| pair == ["--base", "main"]));
+                assert!(args
+                    .windows(2)
+                    .any(|pair| pair == ["--title", "Update files"]));
+                assert!(pr_state.replace(Some("OPEN")).is_none());
+                assert_eq!(revision(&root, "refs/heads/main").unwrap(), main);
+                assert_eq!(revision(&remote, "refs/heads/main").unwrap(), main);
+                let branch = current_branch(&root).unwrap().unwrap();
+                assert!(branch.starts_with(STAGED_BRANCH_PREFIX));
+                assert_eq!(
+                    revision(&remote, &format!("{LOCAL}{branch}")).unwrap(),
+                    revision(&root, "HEAD").unwrap()
+                );
+                return Ok("https://github.com/example/project/pull/5".into());
+            }
+            ["pr", "view"] => details(pr_state.get().unwrap()),
+            ["pr", "merge"] if allow_merge.get() => {
+                run(
+                    &remote,
+                    &[
+                        "update-ref",
+                        "refs/heads/main",
+                        &revision(&root, "HEAD").unwrap(),
+                    ],
+                );
+                pr_state.set(Some("MERGED"));
+                return Ok(String::new());
+            }
+            ["pr", "merge"] => return Err("Required checks are pending.".into()),
+            _ => panic!("Unexpected command: {args:?}"),
+        };
+        Ok(response.to_string())
+    };
+
+    let state = CheckoutState::default();
+    let (send, logs) = std::sync::mpsc::channel();
+    let invoke = |message, send: std::sync::mpsc::Sender<String>| {
+        crate::platform::process::with_command_output(
+            move |line| send.send(line).unwrap(),
+            || publish_main_changes(&state, &root, "github.com/example/project", message, github),
+        )
+    };
+    run(
+        &root,
+        &[
+            "config",
+            "remote.origin.uploadpack",
+            r#"sh -c 'echo "error: RPC failed; curl 52 Empty reply from server" >&2; exit 1' --"#,
+        ],
+    );
+    let result = invoke("Update files", send.clone());
+    assert!(result
+        .err()
+        .unwrap()
+        .contains("Could not fetch origin/main"));
+    let lines: Vec<_> = logs.try_iter().collect();
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|line| line.contains("fetch --progress origin"))
+            .count(),
+        2
+    );
+    assert!(lines
+        .iter()
+        .any(|line| line.contains("curl 52 Empty reply")));
+    assert!(lines.iter().any(|line| line.contains("Retrying fetch")));
+    assert!(lines
+        .iter()
+        .all(|line| !line.contains("switch -c") && !line.contains("push --progress")));
+    assert_eq!(current_branch(&root).unwrap().as_deref(), Some("main"));
+    assert_eq!(revision(&root, "HEAD").unwrap(), main);
+    assert_eq!(
+        read_git(&root, &["show", ":tracked"]).unwrap().text(),
+        "staged"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("tracked")).unwrap(),
+        "latest"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("untracked")).unwrap(),
+        "new"
+    );
+    assert!(pr_state.get().is_none());
+
+    run(&root, &["config", "--unset", "remote.origin.uploadpack"]);
+    let result = invoke("Update files", send.clone());
+    assert_eq!(
+        result.err().unwrap(),
+        "PR #5 is open. Required checks are pending."
+    );
+    assert_eq!(
+        read_git(&root, &["show", "HEAD:tracked"]).unwrap().text(),
+        "latest"
+    );
+    assert_eq!(
+        read_git(&root, &["show", "HEAD:untracked"]).unwrap().text(),
+        "new"
+    );
+    assert!(get_status(&root).unwrap().is_clean());
+    let head = revision(&root, "HEAD").unwrap();
+    let branch = current_branch(&root).unwrap().unwrap();
+    let lines: Vec<_> = logs.try_iter().collect();
+    let step = |command: &str| {
+        lines
+            .iter()
+            .position(|line| line.starts_with("$ git ") && line.contains(command))
+            .unwrap()
+    };
+    assert!(step("fetch --progress origin") < step(&format!("switch -c {branch}")));
+    assert!(step("switch -c") < step("commit -m"));
+    assert!(step("commit -m") < step("push --progress"));
+
+    allow_merge.set(true);
+    let result = invoke("", send).unwrap();
+    assert_eq!(result.state, "MERGED");
+    assert_eq!(revision(&root, "refs/heads/main").unwrap(), main);
+    assert_eq!(revision(&root, "HEAD").unwrap(), head);
+    assert_eq!(revision(&remote, "refs/heads/main").unwrap(), head);
+}
+
+#[test]
+fn source_control_keeps_conflicting_changes_on_the_feature_branch_without_pushing() {
+    let (temp, root) = fixture();
+    let remote = temp.path().join("origin.git");
+    run(&root, &["init", "--bare", remote.to_str().unwrap()]);
+    std::fs::write(root.join("tracked"), "initial\n").unwrap();
+    run(&root, &["add", "tracked"]);
+    run(&root, &["commit", "-m", "Initial"]);
+    let main = revision(&root, "HEAD").unwrap();
+    run(
+        &root,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    run(&root, &["switch", "-c", "upstream"]);
+    std::fs::write(root.join("tracked"), "upstream\n").unwrap();
+    run(&root, &["commit", "-am", "Upstream change"]);
+    run(&root, &["push", "origin", "HEAD:main"]);
+    run(&root, &["switch", "main"]);
+    std::fs::write(root.join("tracked"), "local\n").unwrap();
+
+    let result = publish_main_changes(
+        &CheckoutState::default(),
+        &root,
+        "github.com/example/project",
+        "Update tracked",
+        |args| match &args[..2] {
+            ["repo", "view"] => Ok(serde_json::json!({
+                "defaultBranchRef": {"name": "main"}, "mergeCommitAllowed": true,
+                "squashMergeAllowed": false, "rebaseMergeAllowed": false
+            })
+            .to_string()),
+            ["pr", "list"] => Ok("[]".into()),
+            _ => panic!("Conflict should stop publication: {args:?}"),
+        },
+    );
+    assert!(result
+        .err()
+        .unwrap()
+        .contains("Merge conflicts with origin/main"));
+    let branch = current_branch(&root).unwrap().unwrap();
+    assert!(branch.starts_with(STAGED_BRANCH_PREFIX));
+    assert!(revision(&remote, &format!("{LOCAL}{branch}")).is_err());
+    assert_eq!(revision(&root, "refs/heads/main").unwrap(), main);
+    assert_eq!(
+        read_git(&root, &["show", "HEAD:tracked"]).unwrap().text(),
+        "local\n"
+    );
+    assert!(get_status(&root).unwrap().is_clean());
+}

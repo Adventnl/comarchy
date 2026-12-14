@@ -50,7 +50,7 @@ fn await_text(output: &mpsc::Receiver<Vec<u8>>, expected: &str) {
 }
 
 #[test]
-fn six_terminals_keep_input_output_and_exit_isolated() {
+fn ten_terminals_keep_input_output_and_exit_isolated() {
     let manager = PtyManager::default();
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().canonicalize().unwrap();
@@ -64,7 +64,7 @@ fn six_terminals_keep_input_output_and_exit_isolated() {
         printf 'checkout=%s size=%s [%s] [%s]\n' "$PWD" "$(stty size)" "$first" "$second"
         exit 7
     "#;
-    for slot in 0..6 {
+    for slot in 0..10 {
         let id = format!("pane-{slot}");
         let cwd = root.join(&id);
         std::fs::create_dir(&cwd).unwrap();
@@ -98,11 +98,11 @@ fn six_terminals_keep_input_output_and_exit_isolated() {
             ),
         );
     }
-    let mut received = (0..6)
+    let mut received = (0..10)
         .map(|_| exits.recv_timeout(TEST_TIMEOUT).unwrap())
         .collect::<Vec<_>>();
     received.sort_unstable();
-    assert_eq!(received, (0..6).map(|slot| (slot, 7)).collect::<Vec<_>>());
+    assert_eq!(received, (0..10).map(|slot| (slot, 7)).collect::<Vec<_>>());
     manager.shutdown();
     assert!(output.iter().all(|(id, _, _)| !manager.contains(id)));
 }

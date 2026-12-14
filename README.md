@@ -1,6 +1,6 @@
 # Comarchy
 
-Comarchy is a macOS workspace for up to six real Codex CLI or shell terminals. Each session has Terminal, Explorer, Source Control, Branches, and Output views for its checkout.
+Comarchy is a macOS workspace for up to ten real Codex CLI or shell terminals. Each session has Terminal, Explorer, Source Control, Branches, and Output views for its checkout.
 
 To preview a web app, ask Codex in Comarchy to open its URL or run `comarchy browser open <session-id> <url>`. Get session IDs with `comarchy session list`. In Tabs layout, each session keeps its own browser and navigation history.
 
@@ -10,7 +10,7 @@ Open the **Comarchy** installer on an Apple Silicon Mac running macOS 26 or late
 
 Open **Settings → Permissions** and select **Allow microphone**. To work with protected files, select **Open Full Disk Access**, enable Comarchy in System Settings, then reopen it. macOS manages these permissions separately.
 
-Comarchy uses your existing Codex configuration and sign-in. Run `comarchy codex login` if you need to sign in. Settings accepts an absolute executable path when you want to use a different Codex installation. Codex terminals use Full Access with approval prompts disabled.
+Comarchy uses your existing Codex configuration and sign-in. Run `comarchy codex login` if you need to sign in. New sessions use the highest Codex CLI version found on your login shell’s PATH, in known installation locations, or in the app bundle. Update Codex through its installer or package manager. An absolute executable path in Settings overrides auto-detection. Codex terminals use Full Access with approval prompts disabled.
 
 - Comarchy starts at home with no open terminals. Switch workspaces in the sidebar. From home or the **Folders** menu, use **Open from Folder** to open a local folder. To clone, paste a GitHub repository URL, click **Clone**, and pick the parent folder. Use **Add folder** in the sidebar to register a folder without opening a terminal. Click **+** beside a folder to start Codex there, or use its **Worktrees** menu to choose a checkout.
 - To remove several folders, click **Select** in the sidebar, then click folder names or **Select all** and choose **Remove selected**. Press **Esc** or click **Clear selection** to exit selection. The chevrons expand and collapse rows in either mode. Removing a folder closes its terminals and leaves its local files on disk.
@@ -19,6 +19,7 @@ Comarchy uses your existing Codex configuration and sign-in. Run `comarchy codex
 - Click the globe beside **Terminal layout** to open **Browser**. Enter a local address such as `localhost:3000` or an HTTP(S) URL. Closing the pane keeps the page available for the rest of the Comarchy session.
 - In **Output**, enter a command such as `npm run dev` to run it in the session’s checkout and follow stdout and stderr. Use **Stop** to end the program.
 - **Branches** shows local and fetched origin branches and their ahead and behind counts against the default branch. Fetch to update the comparison. Switching a running session asks before stopping its terminal.
+- In **Source Control**, use **Stage all** to stage the checkout. On `main`, enter a commit message and select **PR & Merge into main** to carry all changes to a new feature branch, commit there, and open and merge a GitHub PR. Git checks for conflicts against `origin/main` before publishing. The checkout stays on the feature branch so you can resolve conflicts or retry if GitHub blocks the merge.
 - **PR & Merge** requires an authenticated GitHub CLI and a GitHub.com `origin`. Confirm to commit all unignored changes, push the feature branch, and open and merge a pull request into the default branch. Codex writes the PR description. After GitHub confirms the merge, Comarchy deletes the merged branch locally and on origin if its tip still matches the PR. The checkout stays open at the merged branch’s last commit. If GitHub blocks a merge, resolve the requirements and retry to reuse the open PR.
 - Use **Compose** or **⌘⇧Enter** for multiline instructions. When a Codex question appears in the session, choose an option or enter your own answer when offered, then click **Send answer**. Use the terminal for approvals and for prompts shown there. **Prompt editor** invokes Codex’s Ctrl+G binding for `$VISUAL` or `$EDITOR`. Configure native bindings with `/keymap`.
 - On macOS 26 or later, click **Dictate** or press **⌘U** in the terminal to record. Use the same control to stop and insert an editable transcript. Press **Enter** when you’re ready to send it. Allow microphone access when prompted. The first use of a language may download an on-device speech model.
@@ -85,7 +86,7 @@ The default targets ignored artifacts such as `node_modules`, `target`, `build`,
 
 ## Codex compatibility
 
-The structured adapter was verified with Codex CLI 0.174.0. Comarchy enables the question tool in Default mode for the Codex processes it starts. Structured questions appear above the workspace, including while another view is open. A private local App Server serves the authentic TUIs over Unix sockets. Comarchy associates each panel with the thread returned to its TUI. Terminal output is used only for display. New, resumed, and forked TUIs receive the selected checkout path. Comarchy saves trust for that path through Codex’s App Server.
+The structured adapter was verified with Codex CLI 0.174.0 and 0.177.4. Comarchy enables the question tool in Default mode for the Codex processes it starts. Structured questions appear in the session across its views. A private local App Server serves the authentic TUIs over Unix sockets. Comarchy associates each panel with the thread returned to its TUI. Terminal output is used only for display. New, resumed, and forked TUIs receive the selected checkout path. Comarchy saves trust for that path through Codex’s App Server.
 
 When the installed CLI cannot use the structured adapter, or a checkout has a custom environment, Comarchy opens the standalone TUI and shows **Unknown** for agent activity. Close confirmation relies on structured turn status. In standalone mode, use the terminal or its prompt editor. Use `codex resume` directly if the installed CLI also lacks the App Server history API.
 

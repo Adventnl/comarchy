@@ -512,3 +512,62 @@ button.checkout-file:not(:disabled):not([aria-disabled='true']):active { transfo
 
 .checkout-editor { flex: 1; min-block-size: 0; min-inline-size: 0; }
 .checkout-failure button { margin-inline-start: 6px; }
+
+.checkout-console-layout {
+  display: grid;
+  flex: 1;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  min-block-size: 0;
+  min-inline-size: 0;
+}
+
+.checkout-console-layout[data-console='true'] {
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.checkout-console {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  min-inline-size: 0;
+  border-block-start: 1px solid var(--checkout-line);
+}
+
+.checkout-console pre {
+  flex: 1;
+  min-block-size: 0;
+  overflow: auto;
+  margin: 0;
+  padding: 6px 8px;
+  color: var(--text);
+  font: 11px/1.5 var(--checkout-font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.checkout-console-time {
+  color: var(--checkout-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.checkout-console-status {
+  padding: 4px 8px;
+  max-block-size: 40%;
+  overflow: auto;
+  border-block-start: 1px solid var(--checkout-line);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+@container (min-width: 540px) {
+  .checkout-console-layout[data-console='true'] {
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(0, .8fr);
+  }
+
+  .checkout-console {
+    border-block-start: 0;
+    border-inline-start: 1px solid var(--checkout-line);
+  }
+}

@@ -1,14 +1,16 @@
 use crate::platform::{
     background,
     launch_env::system_tool,
-    process::{capture, spawn_piped},
+    process::{capture, capture_lines, command_output, spawn_piped},
 };
 use std::{
     fs,
-    io::{self, BufReader, Read, Write},
+    io::{self, Write},
     path::{Path, PathBuf},
-    process::{ExitStatus, Stdio},
+    process::{Child, ExitStatus, Stdio},
+    sync::{Arc, Mutex},
     thread,
+    time::{Duration, Instant},
 };
 
 pub(super) struct GitOutput {
@@ -96,8 +98,22 @@ fn run_git(
     if literal {
         command.arg("--literal-pathspecs");
     }
+    let output = command_output();
+    let transfer = matches!(args.first(), Some(&("fetch" | "pull" | "push")));
+    let network = transfer
+        || matches!(args.first(), Some(&("clone" | "ls-remote")))
+        || args.starts_with(&["remote", "set-head"]);
+    if network {
+        command.args(["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=30"]);
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    }
+    if transfer {
+        command.args([args[0], "--progress"]).args(&args[1..]);
+    } else {
+        command.args(args);
+    }
     command
-        .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -109,10 +125,24 @@ fn run_git(
     }
     let (mut child, stdout, stderr) = spawn_piped(&mut command, "Git")?;
     let stdout = thread::spawn(move || capture(stdout, limit));
-    let stderr = thread::spawn(move || match progress {
-        Some(progress) => read_git_progress(stderr, progress),
-        None => capture(stderr, 16 * 1024)
-            .map(|(bytes, _)| String::from_utf8_lossy(&bytes).trim().to_owned()),
+    let diagnostic_output = output.clone();
+    let activity = network.then(|| Arc::new(Mutex::new(Instant::now())));
+    let stderr_activity = activity.clone();
+    let stderr = thread::spawn(move || {
+        if progress.is_none() && diagnostic_output.is_none() && stderr_activity.is_none() {
+            return capture(stderr, 16 * 1024).map(|(bytes, _)| bytes);
+        }
+        let mut progress = progress;
+        capture_lines(stderr, |line| {
+            if let Some(activity) = &stderr_activity {
+                *activity.lock().unwrap() = Instant::now();
+            }
+            if let Some(progress) = &mut progress {
+                progress(line);
+            } else if let Some(output) = &diagnostic_output {
+                output(line);
+            }
+        })
     });
     if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
         if let Err(err) = stdin.write_all(input) {
@@ -121,7 +151,13 @@ fn run_git(
             }
         }
     }
-    let status = child.wait().map_err(|err| err.to_string())?;
+    let status = if let Some(activity) = activity {
+        wait_for_transfer(&mut child, &activity, Duration::from_secs(45), || {
+            stdout.is_finished() && stderr.is_finished()
+        })?
+    } else {
+        child.wait().map_err(|err| err.to_string())?
+    };
     let (bytes, truncated) = stdout
         .join()
         .map_err(|_| "Could not read Git output.")?
@@ -130,36 +166,45 @@ fn run_git(
         .join()
         .map_err(|_| "Could not read Git diagnostics.")?
         .map_err(|err| err.to_string())?;
+    if !read_only {
+        if let Some(output) = output {
+            capture_lines(&bytes[..], |line| output(line)).map_err(|err| err.to_string())?;
+        }
+    }
     Ok(GitOutput {
         bytes,
         truncated,
         status,
-        error,
+        error: String::from_utf8_lossy(&error).trim().to_owned(),
     })
 }
 
-fn read_git_progress(reader: impl Read, mut progress: GitProgress) -> io::Result<String> {
-    let mut latest = String::new();
-    let mut line = Vec::new();
-    for byte in BufReader::new(reader)
-        .bytes()
-        .chain(std::iter::once(Ok(b'\n')))
-    {
-        match byte? {
-            b'\r' | b'\n' if !line.is_empty() => {
-                let text = String::from_utf8_lossy(&line);
-                if !text.trim().is_empty() {
-                    latest = text.trim().to_owned();
-                    progress(latest.clone());
-                }
-                line.clear();
+fn wait_for_transfer(
+    child: &mut Child,
+    activity: &Mutex<Instant>,
+    timeout: Duration,
+    drained: impl Fn() -> bool,
+) -> Result<ExitStatus, String> {
+    loop {
+        if let Some(status) = child.try_wait().map_err(|err| err.to_string())? {
+            if drained() {
+                return Ok(status);
             }
-            b'\r' | b'\n' => (),
-            byte if line.len() < 4096 => line.push(byte),
-            _ => (),
         }
+        if activity.lock().unwrap().elapsed() >= timeout {
+            // The HTTP or SSH helper can keep the pipes open after Git exits.
+            #[cfg(unix)]
+            unsafe {
+                libc::killpg(child.id() as libc::pid_t, libc::SIGKILL);
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(
+                "Git timed out waiting for the remote. Check your connection and retry.".into(),
+            );
+        }
+        thread::sleep(Duration::from_millis(25));
     }
-    Ok(latest)
 }
 
 pub(super) fn read_git(cwd: &Path, args: &[&str]) -> Result<GitOutput, String> {
@@ -268,10 +313,6 @@ fn clone_repository(
     let result = run_git(
         &parent,
         &[
-            "-c",
-            "http.lowSpeedLimit=1",
-            "-c",
-            "http.lowSpeedTime=30",
             "clone",
             if progress.is_some() {
                 "--progress"
@@ -367,7 +408,7 @@ pub(crate) fn same_checkout_family(repository: &Path, cwd: &Path) -> Result<Path
 }
 
 #[cfg(test)]
-mod clone_tests {
+mod tests {
     use super::*;
 
     #[test]
@@ -429,11 +470,8 @@ mod clone_tests {
     fn clone_progress_reads_carriage_returns_and_preserves_the_final_diagnostic() {
         let (progress, output) = std::sync::mpsc::channel();
         let stderr = b"Receiving objects: 25%\rReceiving objects: 100%\r\nfatal: connection closed";
-        let last = read_git_progress(
-            &stderr[..],
-            Box::new(move |line| progress.send(line).unwrap()),
-        )
-        .unwrap();
+        let tail = capture_lines(&stderr[..], |line| progress.send(line).unwrap()).unwrap();
+        drop(progress);
         assert_eq!(
             output.into_iter().collect::<Vec<_>>(),
             [
@@ -442,6 +480,32 @@ mod clone_tests {
                 "fatal: connection closed",
             ]
         );
-        assert_eq!(last, "fatal: connection closed");
+        assert!(tail.ends_with(b"fatal: connection closed\n"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn idle_git_transfer_terminates_the_remote_helper() {
+        use std::{os::unix::process::CommandExt, process::Command};
+
+        let mut command = Command::new("sh");
+        command.args(["-c", "sleep 20 & wait"]).process_group(0);
+        let (mut child, stdout, stderr) = spawn_piped(&mut command, "Git").unwrap();
+        let (send, drained) = std::sync::mpsc::channel();
+        let reader = thread::spawn(move || {
+            capture(stdout, 0).unwrap();
+            capture(stderr, 0).unwrap();
+            send.send(()).unwrap();
+        });
+        let error = wait_for_transfer(
+            &mut child,
+            &Mutex::new(Instant::now()),
+            Duration::from_millis(100),
+            || reader.is_finished(),
+        )
+        .unwrap_err();
+        assert!(error.contains("timed out waiting for the remote"));
+        drained.recv_timeout(Duration::from_secs(2)).unwrap();
+        reader.join().unwrap();
     }
 }
