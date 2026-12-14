@@ -7,7 +7,6 @@ use crate::checkout::{
     status::get_status,
     CheckoutState,
 };
-use crate::platform::process::command_output;
 use serde::{Deserialize, Serialize};
 use std::{
     io::Write,
@@ -15,17 +14,11 @@ use std::{
 };
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct RemoteRepository {
-    default_branch_ref: RemoteBranch,
-    merge_commit_allowed: bool,
-    squash_merge_allowed: bool,
-    rebase_merge_allowed: bool,
-}
-
-#[derive(Deserialize)]
-struct RemoteBranch {
-    name: String,
+    default_branch: String,
+    allow_merge_commit: bool,
+    allow_squash_merge: bool,
+    allow_rebase_merge: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -64,7 +57,9 @@ fn write_git(root: &Path, args: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-const PR_FIELDS: &str = "number,url,state,headRefOid,isCrossRepository";
+const PR_FIELDS: &str = r#"{number, url: .html_url, headRefOid: .head.sha,
+    state: (if .merged_at then "MERGED" else (.state | ascii_upcase) end),
+    isCrossRepository: ((.head.repo.id // 0) != .base.repo.id)}"#;
 
 fn find_pr(
     github: &impl Fn(&[&str]) -> Result<String, String>,
@@ -73,9 +68,18 @@ fn find_pr(
     branch: &str,
     head: &str,
 ) -> Result<Option<PullRequest>, String> {
+    let (owner, _) = repo.split_once('/').ok_or("Invalid GitHub repository.")?;
     let prs: Vec<PullRequest> = json(&github(&[
-        "pr", "list", "--repo", repo, "--head", branch, "--base", base, "--state", "all", "--json",
-        PR_FIELDS,
+        "GET",
+        &format!("repos/{repo}/pulls"),
+        "-f",
+        &format!("head={owner}:{branch}"),
+        "-f",
+        &format!("base={base}"),
+        "-f",
+        "state=all",
+        "--jq",
+        &format!("map({PR_FIELDS})"),
     ])?)?;
     Ok(prs
         .into_iter()
@@ -97,25 +101,19 @@ impl Target<'_> {
         github: &impl Fn(&[&str]) -> Result<String, String>,
         require_default: bool,
     ) -> Result<&'static str, String> {
-        let remote: RemoteRepository = json(&github(&[
-            "repo",
-            "view",
-            self.repo,
-            "--json",
-            "defaultBranchRef,mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed",
-        ])?)?;
-        let base = remote.default_branch_ref.name;
+        let remote: RemoteRepository = json(&github(&["GET", &format!("repos/{}", self.repo)])?)?;
+        let base = remote.default_branch;
         if require_default && base != self.expected_base {
             return Err(format!(
                 "The GitHub default branch is {base}. Fetch branches and try again."
             ));
         }
-        if remote.merge_commit_allowed {
-            Ok("--merge")
-        } else if remote.squash_merge_allowed {
-            Ok("--squash")
-        } else if remote.rebase_merge_allowed {
-            Ok("--rebase")
+        if remote.allow_merge_commit {
+            Ok("merge")
+        } else if remote.allow_squash_merge {
+            Ok("squash")
+        } else if remote.allow_rebase_merge {
+            Ok("rebase")
         } else {
             Err("Enable a merge method on GitHub before merging.".into())
         }
@@ -201,23 +199,24 @@ impl Target<'_> {
         let body = body
             .to_str()
             .ok_or("The PR summary path is not valid Unicode.")?;
-        let url = github(&[
-            "pr",
-            "create",
-            "--repo",
-            self.repo,
-            "--base",
-            self.expected_base,
-            "--head",
-            self.branch,
-            "--title",
-            &title,
-            "--body-file",
-            body,
-        ])?;
-        json(&github(&[
-            "pr", "view", &url, "--repo", self.repo, "--json", PR_FIELDS,
-        ])?)
+        let pr: PullRequest = json(&github(&[
+            "POST",
+            &format!("repos/{}/pulls", self.repo),
+            "-f",
+            &format!("base={}", self.expected_base),
+            "-f",
+            &format!("head={}", self.branch),
+            "-f",
+            &format!("title={title}"),
+            "-F",
+            &format!("body=@{body}"),
+            "--jq",
+            PR_FIELDS,
+        ])?)?;
+        if let Some(output) = crate::platform::process::command_output() {
+            output(pr.url.clone());
+        }
+        Ok(pr)
     }
 
     fn merge_pr(
@@ -227,21 +226,42 @@ impl Target<'_> {
         strategy: &str,
         github: &impl Fn(&[&str]) -> Result<String, String>,
     ) -> Result<PullRequest, String> {
-        let number = pr.number.to_string();
-        github(&[
-            "pr",
-            "merge",
-            &number,
-            "--repo",
-            self.repo,
-            strategy,
-            "--match-head-commit",
-            head,
+        #[derive(Deserialize)]
+        struct MergeResult {
+            merged: bool,
+            message: String,
+        }
+
+        let result = github(&[
+            "PUT",
+            &format!("repos/{}/pulls/{}/merge", self.repo, pr.number),
+            "-f",
+            &format!("merge_method={strategy}"),
+            "-f",
+            &format!("sha={head}"),
         ])
-        .map_err(|error| format!("PR #{} is open. {error}", pr.number))?;
-        json(&github(&[
-            "pr", "view", &number, "--repo", self.repo, "--json", PR_FIELDS,
-        ])?)
+        .map_err(|error| {
+            if github::connection_failed(&error) || error.starts_with("GitHub CLI timed out.") {
+                format!(
+                    "Check the merge status of PR #{} on GitHub. {error}",
+                    pr.number
+                )
+            } else {
+                format!("PR #{} is open. {error}", pr.number)
+            }
+        })?;
+        let result: MergeResult = json(&result)?;
+        if !result.merged {
+            return Err(format!(
+                "PR #{} could not be merged. {}",
+                pr.number, result.message
+            ));
+        }
+        Ok(PullRequest {
+            state: "MERGED".into(),
+            head_ref_oid: head.into(),
+            ..pr
+        })
     }
 }
 
@@ -317,21 +337,10 @@ fn fetch_base(root: &Path, base: &str) -> Result<(String, String), String> {
     let base_ref = format!("{ORIGIN}{base}");
     let refspec = format!("+{LOCAL}{base}:{base_ref}");
     let args = ["fetch", "origin", &refspec];
-    if let Err(error) = write_git(root, &args) {
-        let result = if error.contains("curl 52") {
-            if let Some(output) = command_output() {
-                output(format!(
-                    "Origin closed the connection. Retrying fetch of origin/{base}…"
-                ));
-            }
-            write_git(root, &args)
-        } else {
-            Err(error)
-        };
-        result.map_err(|error| {
-            format!("Could not fetch origin/{base}. Retry PR & Merge.\n{error}")
-        })?;
-    }
+    github::retry_read(&format!("fetch of origin/{base}"), || {
+        write_git(root, &args)
+    })
+    .map_err(|error| format!("Could not fetch origin/{base}. Retry PR & Merge.\n{error}"))?;
     Ok((revision(root, &base_ref)?, refspec))
 }
 
@@ -397,16 +406,18 @@ fn publish_head(
                 .into(),
         );
     }
-    write_git(
-        root,
-        &[
-            "push",
-            "--no-mirror",
-            "--no-follow-tags",
-            "origin",
-            &format!("{head}:{LOCAL}{branch}"),
-        ],
-    )?;
+    if !matches!(&draft, Draft::Existing(pr) if pr.head_ref_oid == head) {
+        write_git(
+            root,
+            &[
+                "push",
+                "--no-mirror",
+                "--no-follow-tags",
+                "origin",
+                &format!("{head}:{LOCAL}{branch}"),
+            ],
+        )?;
+    }
     let pr = match draft {
         Draft::Existing(pr) => pr,
         Draft::New(body) => target.create_pr(root, head, count, body.path(), github)?,

@@ -26,31 +26,31 @@ fn pr_merge_retries_the_open_pr_without_regenerating_its_summary() {
             })
         };
         let output = match &args[..2] {
-            ["repo", "view"] => serde_json::json!({
-                "defaultBranchRef": { "name": "main" },
-                "mergeCommitAllowed": false, "squashMergeAllowed": true, "rebaseMergeAllowed": false,
+            ["GET", "repos/example/project"] => serde_json::json!({
+                "default_branch": "main",
+                "allow_merge_commit": false, "allow_squash_merge": true, "allow_rebase_merge": false,
             }),
-            ["pr", "list"] => {
+            ["GET", "repos/example/project/pulls"] => {
                 serde_json::Value::Array(pr_state.get().map(details).into_iter().collect())
             }
-            ["pr", "create"] => {
-                let body = args.iter().position(|arg| *arg == "--body-file").unwrap();
-                assert_eq!(
-                    std::fs::read_to_string(args[body + 1]).unwrap(),
-                    "Adds the feature."
-                );
+            ["POST", "repos/example/project/pulls"] => {
+                let body = args
+                    .iter()
+                    .find_map(|arg| arg.strip_prefix("body=@"))
+                    .unwrap();
+                assert_eq!(std::fs::read_to_string(body).unwrap(), "Adds the feature.");
                 assert!(pr_state.replace(Some("OPEN")).is_none());
-                return Ok(url.into());
+                details("OPEN")
             }
-            ["pr", "view"] => details(pr_state.get().unwrap()),
-            ["pr", "merge"] => {
-                assert_eq!(args[2], "42");
+            ["PUT", endpoint] if endpoint.ends_with("/merge") => {
+                assert_eq!(*endpoint, "repos/example/project/pulls/42/merge");
                 assert_eq!(
-                    &args[5..],
+                    &args[2..],
                     [
-                        "--squash",
-                        "--match-head-commit",
-                        &revision(&remote, "refs/heads/feature").unwrap()
+                        "-f",
+                        "merge_method=squash",
+                        "-f",
+                        &format!("sha={}", revision(&remote, "refs/heads/feature").unwrap())
                     ]
                 );
                 if !merge_allowed.get() {
@@ -61,14 +61,14 @@ fn pr_merge_retries_the_open_pr_without_regenerating_its_summary() {
                     &["update-ref", "refs/heads/main", "refs/heads/feature"],
                 );
                 pr_state.set(Some("MERGED"));
-                return Ok(String::new());
+                return Ok(r#"{"merged":true,"message":"Merged"}"#.into());
             }
             _ => panic!("Unexpected command: {args:?}"),
         };
         Ok(output.to_string())
     };
     let target = Target {
-        repo: "github.com/example/project",
+        repo: "example/project",
         branch: "feature",
         expected_base: "main",
         session_name: "Feature",
@@ -190,18 +190,18 @@ fn source_control_commits_all_changes_off_main_and_retries_the_same_pr() {
             })
         };
         let response = match &args[..2] {
-            ["repo", "view"] => serde_json::json!({
-                "defaultBranchRef": {"name": "main"}, "mergeCommitAllowed": true,
-                "squashMergeAllowed": false, "rebaseMergeAllowed": false
+            ["GET", "repos/example/project"] => serde_json::json!({
+                "default_branch": "main", "allow_merge_commit": true,
+                "allow_squash_merge": false, "allow_rebase_merge": false
             }),
-            ["pr", "list"] => {
+            ["GET", "repos/example/project/pulls"] => {
                 serde_json::Value::Array(pr_state.get().map(details).into_iter().collect())
             }
-            ["pr", "create"] => {
-                assert!(args.windows(2).any(|pair| pair == ["--base", "main"]));
+            ["POST", "repos/example/project/pulls"] => {
+                assert!(args.windows(2).any(|pair| pair == ["-f", "base=main"]));
                 assert!(args
                     .windows(2)
-                    .any(|pair| pair == ["--title", "Update files"]));
+                    .any(|pair| pair == ["-f", "title=Update files"]));
                 assert!(pr_state.replace(Some("OPEN")).is_none());
                 assert_eq!(revision(&root, "refs/heads/main").unwrap(), main);
                 assert_eq!(revision(&remote, "refs/heads/main").unwrap(), main);
@@ -211,10 +211,9 @@ fn source_control_commits_all_changes_off_main_and_retries_the_same_pr() {
                     revision(&remote, &format!("{LOCAL}{branch}")).unwrap(),
                     revision(&root, "HEAD").unwrap()
                 );
-                return Ok("https://github.com/example/project/pull/5".into());
+                details("OPEN")
             }
-            ["pr", "view"] => details(pr_state.get().unwrap()),
-            ["pr", "merge"] if allow_merge.get() => {
+            ["PUT", "repos/example/project/pulls/5/merge"] if allow_merge.get() => {
                 run(
                     &remote,
                     &[
@@ -224,9 +223,11 @@ fn source_control_commits_all_changes_off_main_and_retries_the_same_pr() {
                     ],
                 );
                 pr_state.set(Some("MERGED"));
-                return Ok(String::new());
+                return Ok(r#"{"merged":true,"message":"Merged"}"#.into());
             }
-            ["pr", "merge"] => return Err("Required checks are pending.".into()),
+            ["PUT", endpoint] if endpoint.ends_with("/merge") => {
+                return Err("Required checks are pending.".into())
+            }
             _ => panic!("Unexpected command: {args:?}"),
         };
         Ok(response.to_string())
@@ -237,7 +238,7 @@ fn source_control_commits_all_changes_off_main_and_retries_the_same_pr() {
     let invoke = |message, send: std::sync::mpsc::Sender<String>| {
         crate::platform::process::with_command_output(
             move |line| send.send(line).unwrap(),
-            || publish_main_changes(&state, &root, "github.com/example/project", message, github),
+            || publish_main_changes(&state, &root, "example/project", message, github),
         )
     };
     run(
@@ -259,7 +260,7 @@ fn source_control_commits_all_changes_off_main_and_retries_the_same_pr() {
             .iter()
             .filter(|line| line.contains("fetch --progress origin"))
             .count(),
-        2
+        3
     );
     assert!(lines
         .iter()
@@ -314,6 +315,9 @@ fn source_control_commits_all_changes_off_main_and_retries_the_same_pr() {
 
     allow_merge.set(true);
     let result = invoke("", send).unwrap();
+    assert!(logs
+        .try_iter()
+        .all(|line| !line.contains("push --progress")));
     assert_eq!(result.state, "MERGED");
     assert_eq!(revision(&root, "refs/heads/main").unwrap(), main);
     assert_eq!(revision(&root, "HEAD").unwrap(), head);
@@ -343,15 +347,15 @@ fn source_control_keeps_conflicting_changes_on_the_feature_branch_without_pushin
     let result = publish_main_changes(
         &CheckoutState::default(),
         &root,
-        "github.com/example/project",
+        "example/project",
         "Update tracked",
         |args| match &args[..2] {
-            ["repo", "view"] => Ok(serde_json::json!({
-                "defaultBranchRef": {"name": "main"}, "mergeCommitAllowed": true,
-                "squashMergeAllowed": false, "rebaseMergeAllowed": false
+            ["GET", "repos/example/project"] => Ok(serde_json::json!({
+                "default_branch": "main", "allow_merge_commit": true,
+                "allow_squash_merge": false, "allow_rebase_merge": false
             })
             .to_string()),
-            ["pr", "list"] => Ok("[]".into()),
+            ["GET", "repos/example/project/pulls"] => Ok("[]".into()),
             _ => panic!("Conflict should stop publication: {args:?}"),
         },
     );
