@@ -1,4 +1,4 @@
-use super::{power::Shutdown, session_events::Running};
+use super::session_events::Running;
 use crate::{
     checkout::watch::CheckoutWatches, codex::CodexManager, pty::PtyManager,
     workspace::WorkspaceStore,
@@ -8,7 +8,6 @@ use tauri::{
     menu::Menu, App, AppHandle, Emitter, Manager, RunEvent, WebviewWindowBuilder, Window,
     WindowEvent,
 };
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_notification::NotificationExt;
 
 pub(super) fn show_main(app: &AppHandle) -> tauri::Result<()> {
@@ -26,6 +25,9 @@ pub(super) fn show_main(app: &AppHandle) -> tauri::Result<()> {
         }
     };
     window.show()?;
+    app.state::<Running>()
+        .quit_when_idle
+        .store(false, Ordering::Release);
     let _ = window.unminimize();
     let _ = window.set_focus();
     Ok(())
@@ -83,41 +85,24 @@ pub(super) fn has_active_prompt(running: &Running) -> bool {
 }
 
 pub(super) fn request_quit(app: &AppHandle) {
-    request_exit(app, "Quit Comarchy", "Quit");
+    if !app.state::<Running>().quit.swap(true, Ordering::AcqRel) {
+        app.exit(0);
+    }
 }
 
-fn request_exit(app: &AppHandle, title: &'static str, action: &'static str) {
-    let running = app.state::<Running>();
-    if running.quit.load(Ordering::Acquire) || running.confirming_quit.swap(true, Ordering::AcqRel)
+pub(super) fn check_background_exit(app: &AppHandle) {
+    if !app
+        .state::<Running>()
+        .quit_when_idle
+        .load(Ordering::Acquire)
     {
         return;
     }
-    if app.state::<Shutdown>().requested() || !has_active_prompt(&running) {
-        running.quit.store(true, Ordering::Release);
-        app.exit(0);
-        return;
-    }
-    let _ = show_main(app);
-    let app = app.clone();
-    let mut confirmation = app
-        .dialog()
-        .message("A Codex prompt is still active. Closing will stop it.")
-        .title(title)
-        .kind(MessageDialogKind::Warning)
-        .buttons(MessageDialogButtons::OkCancelCustom(
-            action.into(),
-            "Cancel".into(),
-        ));
-    if let Some(window) = app.get_webview_window("main") {
-        confirmation = confirmation.parent(&window);
-    }
-    confirmation.show(move |quit| {
-        let running = app.state::<Running>();
-        if quit {
-            running.quit.store(true, Ordering::Release);
-            app.exit(0);
-        } else {
-            running.confirming_quit.store(false, Ordering::Release);
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let running = handle.state::<Running>();
+        if running.quit_when_idle.load(Ordering::Acquire) && !has_active_prompt(&running) {
+            request_quit(&handle);
         }
     });
 }
@@ -160,11 +145,19 @@ pub(super) fn on_window_event(window: &Window, event: &WindowEvent) {
     if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
         super::browser::close();
     }
-    if let WindowEvent::CloseRequested { api, .. } = event {
-        if !window.state::<Running>().quit.load(Ordering::Acquire) {
-            api.prevent_close();
-            request_exit(window.app_handle(), "Close Window", "Close Window");
-        }
+    let WindowEvent::CloseRequested { api, .. } = event else {
+        return;
+    };
+    let running = window.state::<Running>();
+    if window.label() != "main" || running.quit.load(Ordering::Acquire) {
+        return;
+    }
+    api.prevent_close();
+    running.quit_when_idle.store(true, Ordering::Release);
+    if !has_active_prompt(&running) {
+        request_quit(window.app_handle());
+    } else if window.hide().is_err() {
+        running.quit_when_idle.store(false, Ordering::Release);
     }
 }
 
@@ -173,16 +166,6 @@ pub(super) fn on_run_event(app: &AppHandle, event: RunEvent) {
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => {
             let _ = show_main(app);
-        }
-        RunEvent::ExitRequested { api, .. } => {
-            let running = app.state::<Running>();
-            if !running.quit.load(Ordering::Acquire)
-                && !app.state::<Shutdown>().requested()
-                && has_active_prompt(&running)
-            {
-                api.prevent_exit();
-                request_quit(app);
-            }
         }
         RunEvent::Exit => {
             app.state::<Running>().quit.store(true, Ordering::Release);

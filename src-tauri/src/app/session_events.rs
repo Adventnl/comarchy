@@ -22,7 +22,7 @@ pub(super) struct Running {
     pub(super) output:
         Mutex<HashMap<String, std::sync::Arc<Mutex<super::terminal_output::TerminalOutput>>>>,
     pub(super) presentation: Mutex<Presentation>,
-    pub(super) confirming_quit: AtomicBool,
+    pub(super) quit_when_idle: AtomicBool,
     pub(super) quit: AtomicBool,
 }
 
@@ -126,6 +126,8 @@ pub(super) fn publish(app: &AppHandle, id: &str, token: &str, state: LiveState, 
     }
     let changed = session.state.status != state.status || session.state.turn_id != state.turn_id;
     let status = state.status;
+    let prompt_ended =
+        session.state.status.has_active_prompt() && (!running || !status.has_active_prompt());
     if changed || !running {
         manager.activity.fetch_add(1, Ordering::Relaxed);
     }
@@ -147,6 +149,10 @@ pub(super) fn publish(app: &AppHandle, id: &str, token: &str, state: LiveState, 
     }
     if !running {
         sessions.remove(id);
+    }
+    drop(sessions);
+    if prompt_ended {
+        super::lifecycle::check_background_exit(app);
     }
 }
 

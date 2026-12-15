@@ -127,5 +127,9 @@ pub(super) fn stop_locked(
     } else if let Some(session) = sessions.get_mut(id) {
         session.closing = false;
     }
-    result.map(|()| true)
+    drop(sessions);
+    result.map(|()| {
+        super::lifecycle::check_background_exit(app);
+        true
+    })
 }
