@@ -18,6 +18,7 @@ pub struct Change {
 #[serde(rename_all = "camelCase")]
 pub struct CheckoutStatus {
     pub(super) branch: Option<String>,
+    pending_main_merge: bool,
     detached: bool,
     upstream: Option<String>,
     ahead: u32,
@@ -122,7 +123,15 @@ pub(super) fn get_status(root: &Path) -> Result<CheckoutStatus, String> {
 
 #[tauri::command]
 pub async fn checkout_status(cwd: String) -> Result<CheckoutStatus, String> {
-    background(move || get_status(&root_for(Path::new(&cwd))?)).await
+    background(move || {
+        let root = root_for(Path::new(&cwd))?;
+        let mut status = get_status(&root)?;
+        if status.branch.as_deref() == Some("main") {
+            status.pending_main_merge = super::branches::pull_request::pending_main_merge(&root)?;
+        }
+        Ok(status)
+    })
+    .await
 }
 
 #[tauri::command]

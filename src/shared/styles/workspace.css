@@ -585,8 +585,9 @@ button.repo-disclosure:not(:disabled):not([aria-disabled='true']):active { trans
   --android-ratio: .45;
   box-sizing: content-box;
   position: relative;
-  width: min(calc(100cqw - 14px), calc((100cqh - 14px) * var(--android-ratio)));
-  aspect-ratio: var(--android-ratio);
+  --android-display-width: min(calc(100cqw - 14px), calc((100cqh - 14px) * var(--android-ratio)));
+  width: max(0px, var(--android-display-width));
+  height: max(0px, calc(var(--android-display-width) / var(--android-ratio)));
   border: 6px solid #292c32;
   border-radius: 23px;
   background: #101114;
@@ -596,7 +597,7 @@ button.repo-disclosure:not(:disabled):not([aria-disabled='true']):active { trans
   user-select: none;
 }
 .android-handset:focus-within { box-shadow: 0 0 0 1px var(--blue), 0 10px 25px #0007; }
-.android-display { display: block; width: 100%; height: 100%; }
+.android-display { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; }
 .android-handset[data-display='false'] .android-display { visibility: hidden; }
 .android-boot, .android-screen-status { display: grid; place-content: center; color: var(--muted); text-align: center; }
 .android-screen-status {

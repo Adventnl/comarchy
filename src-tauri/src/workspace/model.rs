@@ -52,6 +52,8 @@ pub struct Session {
 #[serde(default, rename_all = "camelCase")]
 pub struct Preferences {
     pub codex_path: String,
+    pub git_message_model: String,
+    pub git_message_effort: MessageEffort,
     pub structured: bool,
     pub option_is_meta: bool,
     pub multiline_key: String,
@@ -66,6 +68,8 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             codex_path: String::new(),
+            git_message_model: DEFAULT_GIT_MESSAGE_MODEL.into(),
+            git_message_effort: MessageEffort::Low,
             structured: true,
             option_is_meta: false,
             multiline_key: "native".into(),
@@ -74,6 +78,32 @@ impl Default for Preferences {
             notify_finished: true,
             notify_error: true,
             notify_disconnected: true,
+        }
+    }
+}
+
+pub(crate) const DEFAULT_GIT_MESSAGE_MODEL: &str = "gpt-6-luna";
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MessageEffort {
+    None,
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
+}
+
+impl MessageEffort {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Xhigh => "xhigh",
+            Self::Max => "max",
         }
     }
 }

@@ -1,9 +1,13 @@
+use super::branches::pull_request::{merge_changes_into_main, snapshot_tree, summary};
 use super::{
     git::{branch_name, git, index_lock, read_git, revision, root_for, GitOutput, MAX_GIT_OUTPUT},
     paths::{if_confirmed, inside, relative},
     CheckoutState,
 };
-use crate::platform::{background, process::with_command_output};
+use crate::{
+    platform::{background, process::with_command_output},
+    workspace::{Preferences, WorkspaceStore},
+};
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
 use tauri::{ipc::Channel, State};
@@ -39,8 +43,13 @@ pub enum GitAction {
     Commit {
         message: String,
     },
+    GenerateCommitMessage {
+        all: bool,
+    },
     PrMergeMain {
         message: String,
+        #[serde(default)]
+        ai: bool,
     },
     Fetch,
     Pull {
@@ -89,6 +98,7 @@ pub(super) fn perform_git(
     state: &CheckoutState,
     root: &Path,
     action: GitAction,
+    preferences: &Preferences,
 ) -> Result<GitReply, String> {
     use GitAction::*;
     let run_write = |args: &[&str], changes_checkout: bool| {
@@ -133,8 +143,21 @@ pub(super) fn perform_git(
             }
             run_write(&["commit", "-m", &message], false)
         }
-        PrMergeMain { message } => {
-            let pr = super::branches::pull_request::merge_changes_into_main(state, root, &message)?;
+        GenerateCommitMessage { all } => with_writable_index(state, root, false, || {
+            let text = if all {
+                let tree = snapshot_tree(root)?;
+                let head = revision(root, "HEAD")?;
+                summary::commit_message(preferences, root, &[&head, &tree])?
+            } else {
+                summary::commit_message(preferences, root, &["--cached"])?
+            };
+            Ok(GitReply {
+                text,
+                truncated: false,
+            })
+        }),
+        PrMergeMain { message, ai } => {
+            let pr = merge_changes_into_main(state, root, &message, ai.then_some(preferences))?;
             Ok(GitReply {
                 text: pr.merge_status(),
                 truncated: false,
@@ -302,15 +325,17 @@ pub async fn checkout_git(
     cwd: String,
     action: GitAction,
     state: State<'_, CheckoutState>,
+    store: State<'_, WorkspaceStore>,
     on_progress: Channel<String>,
 ) -> Result<GitReply, String> {
     let state = state.inner().clone();
+    let preferences = store.read(|config| config.preferences.clone());
     background(move || {
         with_command_output(
             move |line| {
                 let _ = on_progress.send(line);
             },
-            || perform_git(&state, &root_for(Path::new(&cwd))?, action),
+            || perform_git(&state, &root_for(Path::new(&cwd))?, action, &preferences),
         )
     })
     .await

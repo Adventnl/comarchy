@@ -215,7 +215,10 @@ pub(super) async fn dispatch(app: &AppHandle, command: &str, p: &Params) -> Resu
                 "branch create" => GitAction::CreateBranch { branch: branch()? },
                 _ => return Err(format!("Unknown command {command:?}.")),
             };
-            value(checkout::actions::checkout_git(cwd, action, checkout, progress()).await?)
+            value(
+                checkout::actions::checkout_git(cwd, action, checkout, app.state(), progress())
+                    .await?,
+            )
         }
     }
 }

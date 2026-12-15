@@ -1,5 +1,5 @@
 use super::{
-    actions::{perform_git, GitAction},
+    actions::{self, GitAction, GitReply},
     explorer::{read_tree, search::search, TreeReply},
     git::{git, index_lock, MAX_GIT_OUTPUT},
     status::get_status,
@@ -13,6 +13,15 @@ use std::{
     sync::mpsc,
     time::Duration,
 };
+
+fn perform_git(state: &CheckoutState, root: &Path, action: GitAction) -> Result<GitReply, String> {
+    actions::perform_git(
+        state,
+        root,
+        action,
+        &crate::workspace::Preferences::default(),
+    )
+}
 
 pub(super) fn run(path: &Path, args: &[&str]) {
     git(path, args, false, None, MAX_GIT_OUTPUT)

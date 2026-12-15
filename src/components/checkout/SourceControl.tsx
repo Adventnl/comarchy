@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, GitBranch, Minus, Plus, RefreshCw, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, GitBranch, Minus, Plus, RefreshCw, Sparkles, X } from 'lucide-react';
 import { useSourceControl } from '../../hooks/useSourceControl';
 import type { Change } from '../../shared/types/checkout';
 import { checkoutFileName } from '../../shared/utils/files';
@@ -17,16 +17,19 @@ const groups = [
 ];
 
 export function SourceControl({ cwd }: { cwd: string }) {
-  const { snapshot, refresh, statusError, message, setMessage, output, dismissOutput, failure, busy, detail, setDetail, branches, branch, setBranch, newBranch, setNewBranch, mode, setMode, locked, run, confirm, menu } = useSourceControl(cwd);
+  const { snapshot, refresh, statusError, message, setMessage, aiMerge, setAiMerge, output, dismissOutput, failure, busy, detail, setDetail, branches, branch, setBranch, newBranch, setNewBranch, mode, setMode, locked, run, confirm, menu } = useSourceControl(cwd);
 
   const onMain = snapshot?.branch === 'main';
   const prBranch = snapshot?.branch?.startsWith('comarchy/changes/');
   const hasChanges = !!(snapshot?.changes.length || snapshot?.truncated);
   const hasConflicts = snapshot?.changes.some((file) => file.conflict);
-  const prDisabled = locked || hasConflicts || (onMain && !hasChanges) || (hasChanges && !message.trim());
+  const pendingMerge = !!snapshot?.pendingMainMerge;
+  const hasStaged = !!snapshot?.changes.some((file) => file.staged);
+  const prDisabled = locked || hasConflicts || (!pendingMerge
+    && ((onMain && !hasChanges) || (hasChanges && !message.trim() && !aiMerge)));
   const submitPr = () => {
     if (prDisabled) return;
-    void run({ kind: 'prMergeMain', message }).then((success) => { if (success) setMessage(''); });
+    void run({ kind: 'prMergeMain', message, ai: aiMerge }).then((success) => { if (success) setMessage(''); });
   };
 
   return <div className="checkout-view" aria-busy={busy}>
@@ -50,11 +53,21 @@ export function SourceControl({ cwd }: { cwd: string }) {
       if (!message.trim() || locked || hasConflicts) return;
       void run({ kind: 'commit', message }).then((success) => { if (success) setMessage(''); });
     }}>
-      <input aria-label="Commit message" placeholder="Commit message" value={message} onChange={(event) => setMessage(event.target.value)} />
+      <input aria-label="Commit message" placeholder="Commit message" value={message} disabled={busy || pendingMerge}
+        onChange={(event) => setMessage(event.target.value)} />
+      <button type="button" className="icon-button" title="Generate commit message" aria-label="Generate commit message"
+        disabled={locked || hasConflicts || pendingMerge || (onMain || prBranch ? !hasChanges : !hasStaged)}
+        onClick={() => void run({ kind: 'generateCommitMessage', all: !!(onMain || prBranch) })}><Sparkles /></button>
       <button type="button" disabled={locked || !snapshot?.changes.some((file) => file.unstaged || file.untracked) && !snapshot?.truncated}
         onClick={() => void run({ kind: 'stageAll' })}>Stage all</button>
       {!onMain && <button type="submit" disabled={locked || hasConflicts || !message.trim() || !snapshot?.changes.some((file) => file.staged)}>Commit</button>}
-      {(onMain || prBranch) && <button type="button" disabled={prDisabled} onClick={submitPr}>PR &amp; Merge into main</button>}
+      {(onMain || prBranch) && <div className="checkout-merge-actions">
+        <button type="button" disabled={prDisabled} onClick={submitPr}>
+          {pendingMerge ? 'Retry PR & Merge' : 'PR & Merge into main'}
+        </button>
+        <button type="button" className="icon-button" title="AI messages for PR & Merge" aria-label="AI messages for PR & Merge"
+          aria-pressed={aiMerge} disabled={locked} onClick={() => setAiMerge(!aiMerge)}><Sparkles /></button>
+      </div>}
       <select aria-label="Git actions" value="" onChange={(event) => menu(event.target.value)}>
         <option value="" disabled>Actions</option>
         <option value="unstageAll" disabled={locked}>Unstage all</option>

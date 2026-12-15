@@ -571,3 +571,6 @@ button.checkout-file:not(:disabled):not([aria-disabled='true']):active { transfo
     border-inline-start: 1px solid var(--checkout-line);
   }
 }
+
+.checkout-merge-actions { display: flex; align-items: center; gap: 4px; }
+.checkout-merge-actions [aria-pressed='true'] { color: var(--blue); background: var(--hover); }

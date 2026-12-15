@@ -58,16 +58,48 @@ pub(super) fn git(
         read_only,
         input,
         limit,
-        args.first() != Some(&"check-ignore"),
-        None,
+        GitOptions {
+            literal: args.first() != Some(&"check-ignore"),
+            ..Default::default()
+        },
     )
 }
 
 pub(super) fn clean_git(cwd: &Path, args: &[&str], read_only: bool) -> Result<GitOutput, String> {
-    run_git(cwd, args, read_only, None, MAX_GIT_OUTPUT, false, None)
+    run_git(
+        cwd,
+        args,
+        read_only,
+        None,
+        MAX_GIT_OUTPUT,
+        GitOptions::default(),
+    )
 }
 
 type GitProgress = Box<dyn FnMut(String) + Send>;
+
+pub(super) fn git_with_index(cwd: &Path, index: &Path, args: &[&str]) -> Result<GitOutput, String> {
+    run_git(
+        cwd,
+        args,
+        false,
+        None,
+        MAX_GIT_OUTPUT,
+        GitOptions {
+            literal: true,
+            index: Some(index),
+            ..Default::default()
+        },
+    )?
+    .checked(&[0])
+}
+
+#[derive(Default)]
+struct GitOptions<'a> {
+    literal: bool,
+    index: Option<&'a Path>,
+    progress: Option<GitProgress>,
+}
 
 fn run_git(
     cwd: &Path,
@@ -75,9 +107,13 @@ fn run_git(
     read_only: bool,
     input: Option<&[u8]>,
     limit: usize,
-    literal: bool,
-    progress: Option<GitProgress>,
+    options: GitOptions<'_>,
 ) -> Result<GitOutput, String> {
+    let GitOptions {
+        literal,
+        index,
+        progress,
+    } = options;
     let mut command = system_tool("git");
     command.current_dir(cwd).arg("--no-pager");
     for key in [
@@ -94,6 +130,9 @@ fn run_git(
         "GIT_ICASE_PATHSPECS",
     ] {
         command.env_remove(key);
+    }
+    if let Some(index) = index {
+        command.env("GIT_INDEX_FILE", index);
     }
     if literal {
         command.arg("--literal-pathspecs");
@@ -326,8 +365,11 @@ fn clone_repository(
         false,
         None,
         0,
-        true,
-        progress,
+        GitOptions {
+            literal: true,
+            progress,
+            ..Default::default()
+        },
     )
     .and_then(|output| output.checked(&[0]));
     if let Err(error) = result {

@@ -224,19 +224,15 @@ pub(super) async fn checkout_pr_merge(
     on_progress: Channel<String>,
 ) -> Result<PullRequest, String> {
     let state = app.state::<CheckoutState>().inner().clone();
-    let configured = app
+    let preferences = app
         .state::<WorkspaceStore>()
-        .read(|config| config.preferences.codex_path.clone());
+        .read(|config| config.preferences.clone());
     background(move || {
         with_command_output(
             move |line| {
                 let _ = on_progress.send(line);
             },
-            || {
-                merge_current_branch(&state, Path::new(&cwd), &branch, &base, &name, || {
-                    installed_codex(&configured)
-                })
-            },
+            || merge_current_branch(&state, Path::new(&cwd), &branch, &base, &name, &preferences),
         )
     })
     .await

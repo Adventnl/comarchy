@@ -13,7 +13,7 @@ interface Detail {
 
 const labels: Record<GitAction['kind'], string> = {
   stage: 'Stage', unstage: 'Unstage', stageAll: 'Stage all', unstageAll: 'Unstage all',
-  discard: 'Discard', diff: 'Diff', commit: 'Commit', prMergeMain: 'PR & Merge into main',
+  discard: 'Discard', diff: 'Diff', commit: 'Commit', generateCommitMessage: 'Generate commit message', prMergeMain: 'PR & Merge into main',
   fetch: 'Fetch', pull: 'Pull', push: 'Push', createBranch: 'Create branch', branches: 'List branches',
   stash: 'Stash', stashPop: 'Apply stash', history: 'Commit history', compare: 'Compare branches',
 };
@@ -21,6 +21,7 @@ const labels: Record<GitAction['kind'], string> = {
 export function useSourceControl(cwd: string) {
   const { snapshot, refresh, error: statusError, revision } = useCheckout(cwd);
   const [message, setMessage] = useState('');
+  const [aiMerge, setAiMerge] = useState(false);
   const { output, startOutput, dismissOutput } = useGitOutput();
   const [failure, setFailure] = useState('');
   const [busy, setBusy] = useState(false);
@@ -42,6 +43,8 @@ export function useSourceControl(cwd: string) {
       const reply = await checkoutConnector.git(cwd, action, log.write);
       if (result) {
         setDetail({ ...result, reply: { ...reply, text: reply.text || 'No changes.' } });
+      } else if (action.kind === 'generateCommitMessage') {
+        setMessage(reply.text);
       } else {
         refresh();
       }
@@ -92,5 +95,5 @@ export function useSourceControl(cwd: string) {
     }
   };
 
-  return { snapshot, refresh, statusError, message, setMessage, output, dismissOutput, failure, busy, detail, setDetail, branches, branch, setBranch, newBranch, setNewBranch, mode, setMode, locked, run, confirm, menu };
+  return { snapshot, refresh, statusError, message, setMessage, aiMerge, setAiMerge, output, dismissOutput, failure, busy, detail, setDetail, branches, branch, setBranch, newBranch, setNewBranch, mode, setMode, locked, run, confirm, menu };
 }

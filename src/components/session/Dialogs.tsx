@@ -65,6 +65,19 @@ export function PreferencesDialog({ value, onClose, onSave }: {
         </div></label>
         <label className="check"><input type="checkbox" checked={settings.structured} onChange={(event) => change('structured', event.target.checked)} /> Structured session status and composer</label>
       </fieldset>
+      <fieldset><legend>Git message generation</legend>
+        <label>Model <input autoCapitalize="none" autoCorrect="off" spellCheck={false}
+          placeholder="Default model" value={settings.gitMessageModel} onChange={(event) => change('gitMessageModel', event.target.value)} /></label>
+        <label>Reasoning effort <select value={settings.gitMessageEffort}
+          onChange={(event) => change('gitMessageEffort', event.target.value as Preferences['gitMessageEffort'])}>
+          <option value="none">None</option>
+          <option value="low">Low</option>
+          <option value="medium">Medium</option>
+          <option value="high">High</option>
+          <option value="xhigh">Extra high</option>
+          <option value="max">Maximum</option>
+        </select></label>
+      </fieldset>
       {/Mac/.test(navigator.platform) && <fieldset><legend>Permissions</legend>
         <div className="joined-input">
           <button type="button" disabled={microphoneAllowed} onClick={() => void requestMicrophone()}>

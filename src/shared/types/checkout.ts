@@ -8,6 +8,7 @@ export interface Change {
 }
 
 export interface CheckoutStatus {
+  pendingMainMerge: boolean;
   branch: string | null;
   detached: boolean;
   upstream: string | null;
@@ -45,7 +46,9 @@ export type GitAction =
   | { kind: 'stash'; message: string; confirmed: true }
   | { kind: 'discard'; path: string; untracked: boolean; confirmed: true }
   | { kind: 'diff'; path: string; oldPath: string | null; staged: boolean; untracked: boolean }
-  | { kind: 'commit' | 'prMergeMain'; message: string }
+  | { kind: 'commit'; message: string }
+  | { kind: 'generateCommitMessage'; all: boolean }
+  | { kind: 'prMergeMain'; message: string; ai: boolean }
   | { kind: 'createBranch' | 'compare'; branch: string };
 
 export interface Branch {

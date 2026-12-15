@@ -49,6 +49,8 @@ export const COMARCHY_AGENT_ID = 'comarchy-agent';
 
 export interface Preferences {
   codexPath: string;
+  gitMessageModel: string;
+  gitMessageEffort: 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
   structured: boolean;
   optionIsMeta: boolean;
   multilineKey: 'native' | 'shift' | 'option';
